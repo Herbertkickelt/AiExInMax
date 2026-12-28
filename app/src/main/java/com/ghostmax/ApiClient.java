@@ -89,7 +89,7 @@ public class ApiClient {
         // ---------- lokal / ohne Key ----------
         reg("LocalLLM", "http://127.0.0.1:8080/completion", "", "local", false, "", "", "Lokal auf dem Geraet (llama.cpp), gratis");
         reg("Pollinations", "https://text.pollinations.ai/openai/chat/completions", "openai-fast", "openai", false,
-                "", "", "OHNE Key nutzbar - 1 Antwort / 45 s (Nemotron 3.5 Lightning)");
+                "", "", "Gratis OHNE Key: 1 Antwort / 45 s (Nemotron 3.5 Lightning)");
 
         // ---------- OpenAI-kompatibel, dauerhaft kostenlos ----------
         reg("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free",
@@ -115,7 +115,7 @@ public class ApiClient {
         reg("Chutes", "https://llm.chutes.ai/v1/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash",
                 "https://llm.chutes.ai", "Gratis-Tagesbudget (DeepSeek/GLM/Qwen/Kimi)");
         reg("Glama", "https://glama.ai/api/gateway/openai/v1/chat/completions", "openrouter/free",
-                "https://glama.ai/settings", "openrouter/free + ling-3.1-flash fuer $0");
+                "https://glama.ai/settings", "Gratis-Modelle ($0): openrouter/free + ling-3.1-flash");
         reg("Synthetic", "https://api.synthetic.new/v1/chat/completions", "hf:openai/gpt-oss-120b",
                 "https://synthetic.new", "Gratis-Startguthaben");
         reg("Inference.net", "https://api.inference.net/v1/chat/completions", "glm-5.3-flash",
@@ -176,6 +176,8 @@ public class ApiClient {
     public static final String[] ALL_PROVIDERS = BUILTIN.keySet().toArray(new String[0]);
 
     public static ProviderInfo getBuiltin(String name) { return BUILTIN.get(name); }
+    /** Namen aller eingebauten Provider in Register-Reihenfolge. */
+    public static List<String> getBuiltinNames() { return new ArrayList<>(BUILTIN.keySet()); }
     public static String getDefaultUrl(String name) { ProviderInfo b = BUILTIN.get(name); return b == null ? "" : b.baseUrl; }
     public static String getDefaultModel(String name) { ProviderInfo b = BUILTIN.get(name); return b == null ? "" : b.model; }
 

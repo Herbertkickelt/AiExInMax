@@ -117,7 +117,8 @@ public class Prefs {
         } catch (JSONException ignored) {}
     }
 
-    public JSONArray filterHistoryByAge(JSONArray arr, int maxAgeDays) {
+    // statisch: reine JSON-Logik ohne SharedPreferences - damit unit-testbar (#16)
+    public static JSONArray filterHistoryByAge(JSONArray arr, int maxAgeDays) {
         if (maxAgeDays <= 0) return arr;
         long now = System.currentTimeMillis();
         long cutoff = now - (maxAgeDays * 24L * 60 * 60 * 1000);

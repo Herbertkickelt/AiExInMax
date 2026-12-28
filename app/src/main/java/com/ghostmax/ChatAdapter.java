@@ -173,54 +173,14 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show();
     }
 
-    /**
-     * Minimal-Markdown fuer den Fließtext: **fett**, `inline-code` (monospace), "## Ueberschrift" (fett),
-     * "- Punkt" -> "• Punkt". Die Marker werden entfernt, die Bereiche per Span hervorgehoben.
-     */
+    /** Wandelt das Ergebnis des MarkdownFormatter (reines Java, getestet) in einen Android-Span-Text. */
     static CharSequence formatMarkdown(String src) {
-        if (src == null) return "";
-        StringBuilder out = new StringBuilder();
-        List<int[]> bold = new ArrayList<>(), mono = new ArrayList<>();
-        for (String raw : src.split("\n", -1)) {
-            String line = raw;
-            boolean header = false;
-            String t = line.trim();
-            if (t.startsWith("#") && !t.startsWith("#!")) {            // Ueberschrift
-                line = t.replaceFirst("^#+\\s*", "");
-                header = true;
-            } else if (t.startsWith("- ")) {                              // Listenpunkt
-                line = "• " + t.substring(2);
-            } else if (t.matches("^\\d+\\. .*")) {                          // "1. Punkt" -> "1. Punkt" (nur Einrueckung weg)
-                line = t;
-            }
-            if (out.length() > 0) out.append('\n');
-            int start = out.length();
-            int end = inline(line, out, bold, mono);
-            if (header && end > start) bold.add(new int[]{start, end});
-        }
-        SpannableString span = new SpannableString(out);
-        for (int[] r : bold) span.setSpan(new StyleSpan(Typeface.BOLD), r[0], r[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        for (int[] r : mono) span.setSpan(new TypefaceSpan("monospace"), r[0], r[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        MarkdownFormatter.Result r = MarkdownFormatter.format(src);
+        if (!r.hasSpans()) return r.text;
+        SpannableString span = new SpannableString(r.text);
+        for (int[] range : r.bold) span.setSpan(new StyleSpan(Typeface.BOLD), range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        for (int[] range : r.mono) span.setSpan(new TypefaceSpan("monospace"), range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return span;
-    }
-
-    /** Verarbeitet eine Zeile: entfernt **- und `-Marker, merkt sich die Span-Bereiche. Liefert Endindex im StringBuilder. */
-    private static int inline(String line, StringBuilder out, List<int[]> bold, List<int[]> mono) {
-        int i = 0, n = line.length();
-        while (i < n) {
-            char c = line.charAt(i);
-            if (c == '*' && i + 1 < n && line.charAt(i + 1) == '*') {
-                int j = line.indexOf("**", i + 2);
-                if (j > i + 2) { int s = out.length(); out.append(line, i + 2, j); bold.add(new int[]{s, out.length()}); i = j + 2; continue; }
-            }
-            if (c == '`') {
-                int j = line.indexOf('`', i + 1);
-                if (j > i + 1) { int s = out.length(); out.append(line, i + 1, j); mono.add(new int[]{s, out.length()}); i = j + 1; continue; }
-            }
-            out.append(c);
-            i++;
-        }
-        return out.length();
     }
 
     @Override

@@ -974,7 +974,7 @@ public class MainActivity extends AppCompatActivity {
             String rawJson = prefs.getHistory();
             if (rawJson != null && !rawJson.isEmpty() && !"[]".equals(rawJson)) {
                 org.json.JSONArray rawArr = new org.json.JSONArray(rawJson);
-                org.json.JSONArray arr = prefs.filterHistoryByAge(rawArr, prefs.getAutoDeleteDays());
+                org.json.JSONArray arr = Prefs.filterHistoryByAge(rawArr, prefs.getAutoDeleteDays());
                 for (int i = 0; i < arr.length(); i++) {
                     org.json.JSONObject obj = arr.getJSONObject(i);
                     int type = obj.getInt("type");

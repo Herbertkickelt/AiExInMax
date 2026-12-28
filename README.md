@@ -31,6 +31,19 @@ sdkmanager "platforms;android-34" "build-tools;34.0.0"
 sh gradlew assembleDebug
 ```
 
+## Tests
+Unit-Tests (JVM, ohne Gerät/Emulator) laufen lokal mit `sh gradlew testDebugUnitTest` und in der CI bei jedem Push **blockierend** vor dem APK-Bau. Der Report liegt als Artifact `GhostMax-unit-test-report` bereit.
+
+| Testklasse | Deckt ab |
+|---|---|
+| `CodeBlockParserTest` | Zäune (``` / ~~~ / nicht geschlossen), Inline-Code, CRLF, mehrere Blöcke |
+| `MarkdownFormatterTest` | **fett**, `inline`, Überschriften, Listen, Span-Indizes |
+| `ModelCatalogTest` | 141 Einträge: URLs, Enums, eindeutige Namen, keyless-Regel, Sortierung, Abgleich Katalog ↔ ApiClient-Register |
+| `ApiClientTest` | `normalizeUrl` für openai/gemini/anthropic/local/uai, Register-Vollständigkeit (Key-Link, Gratis-Info, Protokoll) |
+| `CustomProviderTest` | JSON-Round-Trip inkl. `type`, Alt-Dateien ohne `type` |
+| `PersonalityManagerTest` | Defaults vollständig, verweisen nur auf registrierte Provider, Round-Trip |
+| `PrefsTest` | Auto-Löschen des Verlaufs (`filterHistoryByAge`) |
+
 ## Versionierung
 `version.txt` im Format `<versionName>|<versionCode>` (z. B. `9|9`) – `app/build.gradle` liest beide daraus.
 

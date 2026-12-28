@@ -36,4 +36,9 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+
+    // #16 Unit-Tests (JVM): JUnit 4 + echte org.json-Implementierung, weil die Android-Stubs
+    // (android.jar) im Unit-Test sonst "Stub!"-Exceptions werfen.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }
