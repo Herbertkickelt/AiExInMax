@@ -70,6 +70,7 @@ public class ModelCatalog {
     private static final String SCW     = "https://api.scaleway.ai/v1";
     private static final String NF      = "https://chat.nofilter.ai/api/v1";
     private static final String UAI     = "https://xpasfhcxsldtjymqemey.supabase.co";
+    private static final String HFG     = "https://mxderncultxre-gemma4-31b-uncensored-assistant.hf.space";   // Gradio-Space (Protokoll 'gradio'), anonym
 
     public static List<ModelEntry> getAll() {
         List<ModelEntry> list = new ArrayList<>();
@@ -78,6 +79,11 @@ public class ModelCatalog {
         // ===================== SOFORT NUTZBAR (kein Key) =====================
         list.add(new ModelEntry("Nemotron 3.5 Lightning (Pollinations, OHNE KEY)", "Pollinations",
                 "openai-fast", C, NF_, "KEIN API-Key noetig! 1 Antwort / 45 s, 30B-A3B, sofort nutzbar", false, true, POLL));
+        // ANONYM + UNZENSIERT: HF-Space auf ZeroGPU, kein Key, keine Registrierung (2026-12-28 live geprueft).
+        // Kontingent 180 s GPU/Tag pro IP (~6-8 Antworten); optionaler HF-Token in den Provider-Einstellungen = mehr.
+        list.add(new ModelEntry("Gemma 4 31B Unzensiert (HF Space, ANONYM)", "Gemma 4 Unzensiert (HF Space)",
+                "gemma-4-31b-uncensored", U, NF_,
+                "OHNE Key & OHNE Registrierung! Abliteriertes Gemma 4 31B, ~6-8 Antworten/Tag (GPU-Kontingent pro IP)", false, true, HFG));
 
         // ===================== UNZENSIERT / FILTERLOS =====================
         // Explicit als unzensiert bezeichnete bzw. fuer Rollenspiel/Story ohne Safety-Finetune bekannte Modelle.
@@ -162,7 +168,7 @@ public class ModelCatalog {
         list.add(new ModelEntry("Uncensored.ai (Gratis-Account, 3/Tag)", "Uncensored.ai", "default", U, NF_,
                 "Login mit 'email:passwort' als Key. 3 Antworten/Tag gratis, sonst 9,99 $/Monat", true, true, UAI));
         list.add(new ModelEntry("NoFilter Standard (Business)", "NoFilter", "standard", U, NF_,
-                "Unrestricted - NUR nach Business-Freischaltung (ab $79/Monat), OpenAI-kompatibel", true, false, NF));
+                "NUR mit Business-Key (ab $79/Monat, kein anonymer Zugang). Ohne Key antwortet automatisch der HF-Space", true, false, NF));
         // --- lokal ---
         list.add(new ModelEntry("Llama-3-8B Lexi Uncensored (lokal)", "LocalLLM",
                 "", U, NF_, "Eigener llama.cpp-Server auf dem Geraet", false, true, "http://127.0.0.1:8080/completion"));

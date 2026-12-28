@@ -35,10 +35,15 @@ public class ModelCatalogTest {
         }
     }
 
-    @Test public void keylessOnlyForPollinationsAndLocalLLM() {
+    @Test public void keylessOnlyForAnonymousProviders() {
         for (ModelCatalog.ModelEntry e : ModelCatalog.getAll()) {
-            if (!e.needsKey) assertTrue("keyless nicht erlaubt fuer " + e.provider, e.provider.equals("Pollinations") || e.provider.equals("LocalLLM"));
+            if (!e.needsKey) assertTrue("keyless nicht erlaubt fuer " + e.provider,
+                    e.provider.equals("Pollinations") || e.provider.equals("LocalLLM") || e.provider.equals(ApiClient.HF_GEMMA));
         }
+        // Anonym unzensiert ohne Key: der HF-Space (Netz) + Lexi (lokal) - genau diese beiden
+        long anonUncensored = ModelCatalog.getAll().stream().filter(e -> !e.needsKey && "Uncensored".equals(e.category)).count();
+        assertEquals(2, anonUncensored);
+        assertTrue(ModelCatalog.getAll().stream().anyMatch(e -> ApiClient.HF_GEMMA.equals(e.provider) && !e.needsKey && e.free));
     }
 
     @Test public void uncensoredEntriesAreAlwaysNoFilter() {

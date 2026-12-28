@@ -19,6 +19,11 @@ def fetch(url):
 
 def main():
     src = open(SRC, encoding='utf-8').read()
+    # Provider-Register in ApiClient muss jeden im Katalog verwendeten Provider kennen
+    api = open(os.path.join(os.path.dirname(SRC), 'ApiClient.java'), encoding='utf-8').read()
+    builtin = set(re.findall(r'reg\("([^"]+)",', api))
+    # Anonyme Gradio-Spaces (Typ 'gradio', keyless) duerfen needsKey=false sein
+    gradio_providers = set(re.findall(r'reg\("([^"]+)",\s*"[^"]+",\s*"[^"]*",\s*"gradio"', api))
     # Konstanten: private static final String OR = "https://..."
     consts = dict(re.findall(r'String\s+(\w+)\s*=\s*"([^"]+)"', src))
     # Kurz-Aliase im getAll(): String U = "Uncensored", NF_ = "No Filter", C = "Chat", ...
@@ -54,17 +59,17 @@ def main():
             errors.append(f'{name}: unbekannte Kategorie {cat!r}')
         if ft not in ('No Filter', 'Filtered'):
             errors.append(f'{name}: unbekannter filterType {ft!r}')
-        if needs == 'false' and prov not in ('Pollinations', 'LocalLLM'):
-            errors.append(f'{name}: needsKey=false nur fuer Pollinations/LocalLLM erlaubt ({prov})')
+        if needs == 'false' and prov not in ('Pollinations', 'LocalLLM', *gradio_providers):
+            errors.append(f'{name}: needsKey=false nur fuer Pollinations/LocalLLM/Gradio-Spaces erlaubt ({prov})')
+        if prov in gradio_providers and not url.endswith('.hf.space'):
+            errors.append(f'{name}: Gradio-Provider sollte auf .hf.space zeigen ({url})')
         if prov == 'Uncensored.ai' and not url.startswith('https://xpasfhcxsldtjymqemey.supabase.co'):
             errors.append(f'{name}: Uncensored.ai-URL geaendert? {url}')
 
     if checked < 50:
         errors.append(f'Nur {checked} Katalog-Eintraege erkannt - Parser kaputt oder Katalog leer')
 
-    # Provider-Register in ApiClient muss jeden im Katalog verwendeten Provider kennen
-    api = open(os.path.join(os.path.dirname(SRC), 'ApiClient.java'), encoding='utf-8').read()
-    builtin = set(re.findall(r'reg\("([^"]+)",', api))
+    # Provider-Register-Check: jeder Katalog-Provider muss im Register stehen
     for name, prov, *_ in entries:
         if prov not in builtin:
             errors.append(f'{name}: Provider {prov!r} fehlt im ApiClient-Register (BUILTIN)')

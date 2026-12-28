@@ -19,9 +19,10 @@ public class ProviderManagerDialog {
             "Google Gemini nativ (:generateContent)",
             "Anthropic Messages API (/v1/messages)",
             "llama.cpp lokal (/completion)",
-            "Uncensored.ai (Supabase, Login email:passwort)"
+            "Uncensored.ai (Supabase, Login email:passwort)",
+            "HF Space Gradio (anonym, ohne Key)"
     };
-    private static final String[] TYPES = {"openai", "gemini", "anthropic", "local", "uai"};
+    private static final String[] TYPES = {"openai", "gemini", "anthropic", "local", "uai", "gradio"};
 
     public static void show(Context ctx, Prefs prefs, OnProviderSaved callback) {
         List<CustomProvider> existing = prefs.getCustomProviders();
@@ -74,19 +75,21 @@ public class ProviderManagerDialog {
                 "Nur Google AI Studio: https://generativelanguage.googleapis.com/v1beta",
                 "Nur Anthropic: https://api.anthropic.com/v1",
                 "llama.cpp-Server auf dem Gerät: http://127.0.0.1:8080",
-                "Key = 'email:passwort' des uncensored.ai-Accounts (3 Antworten/Tag gratis)"
+                "Key = 'email:passwort' des uncensored.ai-Accounts (3 Antworten/Tag gratis)",
+                "HF Space mit Gradio-Chat (/chat, Text zuerst): https://<owner>-<space>.hf.space - anonym, optional HF-Token"
         };
         typeSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, android.view.View v, int pos, long id) {
                 typeHint.setText(hints[pos]);
-                boolean noKey = TYPES[pos].equals("local");
-                keyInput.setEnabled(!noKey);
-                keyInput.setHint(TYPES[pos].equals("uai") ? "email:passwort" : (noKey ? "nicht nötig" : "API-Key"));
+                boolean noKey = TYPES[pos].equals("local") || TYPES[pos].equals("gradio");
+                keyInput.setEnabled(!noKey || TYPES[pos].equals("gradio"));
+                keyInput.setHint(TYPES[pos].equals("uai") ? "email:passwort" : (TYPES[pos].equals("gradio") ? "HF-Token (optional)" : (noKey ? "nicht nötig" : "API-Key")));
                 if (isNew) {
                     if (TYPES[pos].equals("local")) { urlInput.setText("http://127.0.0.1:8080"); modelInput.setText(""); }
                     else if (TYPES[pos].equals("gemini")) urlInput.setText("https://generativelanguage.googleapis.com/v1beta");
                     else if (TYPES[pos].equals("anthropic")) urlInput.setText("https://api.anthropic.com/v1");
                     else if (TYPES[pos].equals("uai")) { urlInput.setText("https://xpasfhcxsldtjymqemey.supabase.co"); modelInput.setText("default"); }
+                    else if (TYPES[pos].equals("gradio")) { urlInput.setText(ApiClient.HF_GEMMA_HOST); modelInput.setText("gemma-4-31b-uncensored"); }
                 }
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) {}

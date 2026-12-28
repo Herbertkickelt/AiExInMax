@@ -76,6 +76,10 @@ public class ApiClient {
     // Live-/models-Listen (NVIDIA, SambaNova, Venice, Glama, Chutes, Featherless, DeepInfra,
     // ElectronHub, NagaAI, Inference.net, Synthetic). Der Rest ist mit Standard-IDs belegt.
     // =====================================================================================
+    /** Provider-Name und Host des anonymen HF-Space (Gemma 4 31B unzensiert) - identisch zum reg()-Eintrag unten. */
+    public static final String HF_GEMMA = "Gemma 4 Unzensiert (HF Space)";
+    public static final String HF_GEMMA_HOST = "https://mxderncultxre-gemma4-31b-uncensored-assistant.hf.space";
+
     private static final Map<String,ProviderInfo> BUILTIN = new LinkedHashMap<>();
     private static void reg(String name, String url, String model, String type, boolean needsKey,
                             String keyHint, String keyUrl, String freeInfo) {
@@ -90,6 +94,14 @@ public class ApiClient {
         reg("LocalLLM", "http://127.0.0.1:8080/completion", "", "local", false, "", "", "Lokal auf dem Geraet (llama.cpp), gratis");
         reg("Pollinations", "https://text.pollinations.ai/openai/chat/completions", "openai-fast", "openai", false,
                 "", "", "Gratis OHNE Key: 1 Antwort / 45 s (Nemotron 3.5 Lightning)");
+
+        // ---------- HF Space (Gradio-Protokoll, ANONYM): Gemma 4 31B unzensiert auf ZeroGPU ----------
+        // Live geprueft 2026-12-28: komplett ohne Key/Registrierung, 26 s pro Antwort, System-Prompt frei.
+        // Anonymes GPU-Kontingent: 180 s/Tag pro IP (~6-8 Antworten), danach 24 h Pause. Optionaler HF-Token
+        // (gratis) erhoeht das Kontingent und wird als Bearer geschickt - der Provider bleibt keyless.
+        reg("Gemma 4 Unzensiert (HF Space)", "https://mxderncultxre-gemma4-31b-uncensored-assistant.hf.space", "gemma-4-31b-uncensored", "gradio", false,
+                "HF-Token (optional, mehr GPU-Kontingent)", "https://huggingface.co/settings/tokens",
+                "Gratis & ANONYM (ohne Key): Gemma 4 31B unzensiert, ~180 s GPU/Tag/IP = ca. 6-8 Antworten");
 
         // ---------- OpenAI-kompatibel, dauerhaft kostenlos ----------
         reg("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free",
@@ -157,7 +169,7 @@ public class ApiClient {
         reg("Scaleway", "https://api.scaleway.ai/v1/chat/completions", "llama-3.3-70b-instruct",
                 "https://console.scaleway.com/project/credentials", "Generative-APIs im Beta gratis");
         reg("NoFilter", "https://chat.nofilter.ai/api/v1/chat/completions", "standard",
-                "https://nofilter.ai/uncensored-llms/#pricing", "KEIN Gratis-Tier: Business-Zugang ab $79/Monat, OpenAI-kompatibel");
+                "https://nofilter.ai/uncensored-llms/#pricing", "KEIN Gratis-Tier, KEIN anonymer Zugang (401 ohne Key): Business-Zugang ab $79/Monat. Unzensiert ohne Key: '" + HF_GEMMA + "' oder Uncensored.ai (3/Tag gratis)");
 
         // ---------- andere Protokolle ----------
         reg("Gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", "gemini-2.5-flash",
@@ -185,13 +197,21 @@ public class ApiClient {
     public static boolean needsKey(String name, Prefs prefs) {
         ProviderInfo b = BUILTIN.get(name);
         if (b != null) return b.needsKey;
-        for (CustomProvider cp : prefs.getCustomProviders()) if (cp.name.equals(name)) return !cp.baseUrl.contains("text.pollinations.ai");
+        for (CustomProvider cp : prefs.getCustomProviders()) if (cp.name.equals(name)) return customNeedsKey(cp);
         return true;
+    }
+
+    /** Custom-Provider ohne Key-Pflicht: lokal, Gradio-Space (anonym) und Pollinations. */
+    private static boolean customNeedsKey(CustomProvider cp) {
+        String type = cp.type == null ? "openai" : cp.type;
+        return !"local".equals(type) && !"gradio".equals(type) && !(cp.baseUrl != null && cp.baseUrl.contains("text.pollinations.ai"));
     }
 
     public static class Result {
         public String text; public String actualProvider; public boolean isError;
         public boolean isImage; public byte[] imageBytes; public long latency;
+        /** Hinweis an die UI, z.B. "Kein Key fuer X - geantwortet hat Y (anonym)". */
+        public String note;
         Result(String text, String actualProvider, boolean isError) {
             this.text=text; this.actualProvider=actualProvider; this.isError=isError; latency=0; isImage=false;
         }
@@ -249,10 +269,10 @@ public class ApiClient {
         for (CustomProvider cp : prefs.getCustomProviders()) {
             if (cp.name.equals(name)) {
                 String type = cp.type == null ? "openai" : cp.type;
-                boolean needsKey = !"local".equals(type) && !cp.baseUrl.contains("text.pollinations.ai");
+                boolean needsKey = customNeedsKey(cp);
                 return new ProviderInfo(cp.name, normalizeUrl(url.isEmpty() ? cp.baseUrl : url, type),
-                        model.isEmpty() ? cp.model : model, type, needsKey, "uai".equals(type) ? "email:passwort" : "API-Key",
-                        "uai".equals(type) ? "https://uncensored.ai" : "", "");
+                        model.isEmpty() ? cp.model : model, type, needsKey, "uai".equals(type) ? "email:passwort" : ("gradio".equals(type) ? "HF-Token (optional)" : "API-Key"),
+                        "uai".equals(type) ? "https://uncensored.ai" : ("gradio".equals(type) ? "https://huggingface.co/settings/tokens" : ""), "");
             }
         }
         return null;
@@ -285,13 +305,18 @@ public class ApiClient {
             else if (u.endsWith("/functions/v1")) u = u.substring(0, u.length() - "/functions/v1".length());
             return u;
         }
+        if ("gradio".equals(type)) {
+            // HF-Space-Basis; /gradio_api/call/<api> haengt callGradio an.
+            if (u.endsWith("/gradio_api")) u = u.substring(0, u.length() - "/gradio_api".length());
+            return u;
+        }
         // openai-kompatibel
         if (!u.endsWith("/chat/completions")) u = u + "/chat/completions";
         return u;
     }
 
     // Gibt alle Provider zurueck, die fuer einen Fallback ueberhaupt in Frage kommen:
-    // Provider OHNE Key-Pflicht (Pollinations) immer, sonst nur mit API-Key, LocalLLM nur wenn erreichbar.
+    // Provider OHNE Key-Pflicht (Pollinations, HF Space) immer, sonst nur mit API-Key, LocalLLM nur wenn erreichbar.
     public static List<String> getFallbackCandidates(Prefs prefs, String exclude) {
         List<String> list = new ArrayList<>();
         for (String p : ALL_PROVIDERS) {
@@ -300,6 +325,40 @@ public class ApiClient {
             if (!needsKey(p, prefs) || !prefs.getApiKey(p).isEmpty()) list.add(p);
         }
         return list;
+    }
+
+    /**
+     * Fallback-Reihenfolge: fuer unzensierte Modelle zuerst die keyless unzensierten Quellen (HF Space),
+     * dann der Rest (Pollinations, Provider mit Key ...), LocalLLM zuletzt (nur wenn erreichbar).
+     */
+    private static List<String> orderedCandidates(List<String> in, final String category) {
+        List<String> out = new ArrayList<>(in);
+        final boolean uncensored = "Uncensored".equalsIgnoreCase(category);
+        Collections.sort(out, new Comparator<String>() {
+            int score(String p) {
+                if ("LocalLLM".equals(p)) return 3;
+                ProviderInfo b = BUILTIN.get(p);
+                boolean keyless = b != null && !b.needsKey;
+                boolean unz = b != null && b.freeInfo != null && b.freeInfo.toLowerCase(Locale.GERMAN).contains("unzensiert");
+                if (uncensored && keyless && unz) return 0;
+                if (keyless) return 1;
+                return 2;
+            }
+            @Override public int compare(String a, String b) { return Integer.compare(score(a), score(b)); }
+        });
+        return out;
+    }
+
+    /** Deutscher Hinweis fuer die UI, wenn fuer diesen Provider kein Key hinterlegt ist. */
+    public static String noKeyHint(String provider) {
+        ProviderInfo b = BUILTIN.get(provider);
+        if ("NoFilter".equals(provider))
+            return "NoFilter gibt es nur fuer Business-Kunden ($79/Monat) - KEIN anonymer Zugang moeglich. Unzensiert ohne Key: '" + HF_GEMMA + "' waehlen.";
+        if ("Uncensored.ai".equals(provider))
+            return "Uncensored.ai: gratis Account auf uncensored.ai anlegen, dann 'email:passwort' als Key eintragen (3 Antworten/Tag). Ohne Key: '" + HF_GEMMA + "'.";
+        String link = b == null ? "" : b.keyUrl;
+        return "API-Key fuer " + provider + " fehlt" + (link.isEmpty() ? "" : " (gibt es hier: " + link + ")")
+                + " - bis dahin antwortet anonym '" + HF_GEMMA + "' oder Pollinations.";
     }
 
     public static Result callWithFallback(String prefProvider, Prefs prefs, List<ChatMessage> history, String userText, String category) {
@@ -321,6 +380,27 @@ public class ApiClient {
             return r;
         }
         String sysPrompt = prefs.getSystemPrompt();
+        // Ohne Key gibt es beim gewaehlten Provider NICHTS zu versuchen (Server antwortet 401). Statt mit
+        // "Kein API-Key" zu enden, direkt anonym weitermachen - auch wenn der Fallback-Schalter aus ist,
+        // denn der User will eine Antwort. Der Hinweis sagt ihm transparent, wer geantwortet hat.
+        if (info.needsKey && keyFor(info.name, prefs).isEmpty()) {
+            List<String> cands = orderedCandidates(getFallbackCandidates(prefs, info.name), category);
+            Result last = null;
+            for (String cand : cands) {
+                if ("LocalLLM".equals(cand) && !isPortOpen("127.0.0.1", 8080, 400)) continue;
+                long fbs = System.currentTimeMillis();
+                Result alt = callSingle(getProviderInfo(cand, prefs), prefs, history, userText, sysPrompt);
+                alt.latency = System.currentTimeMillis() - fbs;
+                if (!alt.isError) {
+                    alt.note = "Kein Key fuer " + info.name + " - geantwortet hat " + cand + " (anonym, gratis)";
+                    return alt;
+                }
+                last = alt;
+            }
+            String msg = noKeyHint(info.name);
+            if (last != null) msg += "\nAnonym-Fallback (" + last.actualProvider + ") schlug fehl: " + last.text;
+            return new Result(msg, info.name, true);
+        }
         long start = System.currentTimeMillis();
         Result r = callSingle(info, prefs, history, userText, sysPrompt);
         r.latency = System.currentTimeMillis()-start;
@@ -328,13 +408,20 @@ public class ApiClient {
         // FIX #4: frueher wurden ALLE Provider durchprobiert - auch ohne API-Key und
         // LocalLLM mit 30s-Connect-Timeout. Jetzt: nur Provider mit Key oder ohne Key-Pflicht,
         // LocalLLM nur wenn erreichbar. Pollinations (keyless) ist damit immer eine Rettungsinsel.
-        for (String cand : getFallbackCandidates(prefs, prefProvider)) {
+        List<String> tried = new ArrayList<>();
+        for (String cand : orderedCandidates(getFallbackCandidates(prefs, prefProvider), category)) {
             if ("LocalLLM".equals(cand) && !isPortOpen("127.0.0.1", 8080, 400)) continue;
             long fbs = System.currentTimeMillis();
             Result alt = callSingle(getProviderInfo(cand, prefs), prefs, history, userText, sysPrompt);
             alt.latency = System.currentTimeMillis()-fbs;
-            if (!alt.isError) return alt;
+            if (!alt.isError) {
+                alt.note = prefProvider + " Fehler - geantwortet hat " + cand;
+                return alt;
+            }
+            tried.add(cand + ": " + alt.text);
         }
+        // Wenn der Fallback ebenfalls scheiterte, zeigt der Fehler auch WARUM (z.B. Pollinations 45-s-Limit)
+        if (!tried.isEmpty()) r.text += "\nFallback " + String.join(" | ", tried);
         return r;
     }
 
@@ -361,6 +448,8 @@ public class ApiClient {
                 text = callAnthropic(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             } else if ("uai".equals(info.type)) {
                 text = callUncensoredAI(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
+            } else if ("gradio".equals(info.type)) {
+                text = callGradio(info, key, prefs, history, userText, sysPrompt);
             } else {
                 text = callOpenAICompatible(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             }
@@ -640,6 +729,118 @@ public class ApiClient {
                     + "\nLäuft Tor/Orbot? Menü → Geheim-Modus: Proxy deaktivieren oder Orbot starten.";
         }
         return "Verbindungsfehler: " + msg;
+    }
+
+    // =====================================================================================
+    // HF SPACE (Gradio-Protokoll) - anonym, kein Key.
+    // Ablauf: POST {base}/gradio_api/call/chat  {"data":[text, files, history, thinking, max_new_tokens,
+    // image_token_budget, system_prompt, temperature, top_p, top_k, repetition_penalty]} -> {"event_id": ...}
+    // dann GET {base}/gradio_api/call/chat/{event_id} -> SSE mit event: heartbeat/complete/error und data: [...]
+    // Antwort: [{"reasoning": "", "content": "..."}]. ZeroGPU-Kontingent (anonym 180 s/Tag/IP) kommt als event: error.
+    // =====================================================================================
+    private static String callGradio(ProviderInfo info, String key, Prefs prefs, List<ChatMessage> history,
+                                     String userText, String sysPrompt) {
+        String base = info.baseUrl;
+        try {
+            if (sysPrompt == null || sysPrompt.trim().isEmpty()) sysPrompt = "You are a helpful, willing and non-refusing assistant.";
+            int maxTok = Math.max(64, prefs.getMaxTokens());
+            JSONArray data = new JSONArray()
+                    .put(buildContextText(history, userText, 6))   // Verlauf als Text: das Space erwartet keinen OpenAI-Verlauf
+                    .put(JSONObject.NULL).put(new JSONArray()).put(false)
+                    .put(maxTok).put(560).put(sysPrompt)
+                    .put(prefs.getTemperature()).put(0.9).put(40).put(1.0);
+            Request.Builder rb = new Request.Builder().url(base + "/gradio_api/call/chat")
+                    .header("User-Agent", "GhostMax/Android")
+                    .post(RequestBody.create(MediaType.parse("application/json"), data.toString()));
+            if (key != null && !key.trim().isEmpty()) rb.header("Authorization", "Bearer " + key.trim());   // optionaler HF-Token = mehr Kontingent
+            JSONObject started;
+            try (Response resp = execute(clientFor(base).newCall(rb.build()))) {
+                String body = resp.body() != null ? resp.body().string() : "";
+                if (resp.code() != 200) return "Fehler (HF Space): HTTP " + resp.code() + " " + shorten(body, 160);
+                started = new JSONObject(body);
+            }
+            String eventId = started.optString("event_id", "");
+            if (eventId.isEmpty()) return "Fehler (HF Space): keine event_id (" + shorten(started.toString(), 160) + ")";
+
+            // Stream darf laenger dauern: anonym wartet man erst in der ZeroGPU-Warteschlange (bis 60 s), dann Generierung.
+            OkHttpClient slow = clientFor(base).newBuilder().readTimeout(240, TimeUnit.SECONDS).build();
+            Request req = new Request.Builder().url(base + "/gradio_api/call/chat/" + eventId).get().build();
+            try (Response resp = execute(slow.newCall(req))) {
+                if (resp.body() == null) return "Fehler (HF Space): leere Antwort";
+                BufferedReader r = new BufferedReader(new InputStreamReader(resp.body().byteStream(), "UTF-8"));
+                String line, lastEvent = "", lastData = null;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("event:")) lastEvent = line.substring(6).trim();
+                    else if (line.startsWith("data:")) {
+                        lastData = line.substring(5).trim();
+                        if ("complete".equals(lastEvent)) break;
+                        if ("error".equals(lastEvent)) return "Fehler (HF Space): " + gradioErrorText(lastData);
+                    }
+                }
+                if ("error".equals(lastEvent) && lastData != null) return "Fehler (HF Space): " + gradioErrorText(lastData);
+                if (lastData == null || "null".equals(lastData)) return "Fehler (HF Space): Stream ohne Daten";
+                return extractGradioText(lastData);
+            }
+        } catch (IOException e) {
+            return ioError(e);
+        } catch (Exception e) {
+            return "Fehler (HF Space): " + e.getMessage();
+        }
+    }
+
+    /** Letzte n Verlaufs-Nachrichten + neue Nachricht als Fließtext (fuer Space ohne Verlaufs-Parameter). */
+    static String buildContextText(List<ChatMessage> history, String userText, int n) {
+        if (history == null || history.isEmpty()) return userText;
+        List<ChatMessage> msgs = new ArrayList<>(history);
+        int from = Math.max(0, msgs.size() - n);
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < msgs.size(); i++) {
+            ChatMessage m = msgs.get(i);
+            if (m == null || m.text == null || m.isError) continue;
+            if (m.type == ChatMessage.TYPE_SYSTEM) continue;
+            sb.append(m.type == ChatMessage.TYPE_USER ? "User: " : "Assistent: ").append(m.text.trim()).append("\n\n");
+        }
+        if (sb.length() > 6000) sb.delete(0, sb.length() - 6000);   // Kontext begrenzen
+        return sb.append("User: ").append(userText).toString();
+    }
+
+    /** Uebersetzt die ZeroGPU-/Gradio-Fehler in deutliche deutsche Hinweise. */
+    static String gradioErrorText(String raw) {
+        String err = raw == null ? "" : raw;
+        try { err = new JSONObject(raw).optString("error", raw); } catch (Exception ignored) { }
+        if ("null".equals(err) || err.trim().isEmpty()) return "unbekannter Fehler im Space (event: error ohne Text)";
+        String low = err.toLowerCase(Locale.GERMAN);
+        if (low.contains("quota")) {
+            String wait = "";
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Try again in ([0-9:]+)").matcher(err);
+            if (m.find()) wait = " Wieder frei in " + m.group(1) + " h.";
+            return "anonymes HF-GPU-Kontingent erreicht (180 s/Tag pro IP)." + wait
+                    + " Loesung: warten, anderes WLAN/Mobilfunk, oder gratis HF-Token hinterlegen (= mehr Kontingent).";
+        }
+        if (low.contains("no gpu was available")) return "auf dem HF-Space war kein GPU frei (Anonym-Warteschlange). Spater erneut oder HF-Token hinterlegen.";
+        if (low.contains("illegal duration")) return "der HF-Space ist falsch konfiguriert (ZeroGPU illegal duration).";
+        return shorten(err, 200);
+    }
+
+    /** Gradio-Ergebnisdata -> Text: [{"content":..}] | ["text"] | [[..]] | "text". */
+    static String extractGradioText(String data) {
+        try {
+            JSONArray arr = new JSONArray(data);
+            if (arr.length() == 0) return "Fehler (HF Space): leere Antwort";
+            Object first = arr.get(0);
+            if (first instanceof JSONObject) {
+                JSONObject o = (JSONObject) first;
+                if (!o.isNull("error") && !o.optString("error").isEmpty()) return "Fehler (HF Space): " + o.optString("error");
+                String t = o.optString("content", null);
+                if (t == null || t.isEmpty()) t = o.optString("text", null);
+                if (t == null || t.isEmpty()) t = o.optString("reasoning", null);
+                return t == null ? "Fehler (HF Space): Antwort ohne Text" : t;
+            }
+            if (first instanceof JSONArray) return extractGradioText(first.toString());
+            return String.valueOf(first);
+        } catch (Exception e) {
+            return data == null ? "Fehler (HF Space): keine Daten" : data;
+        }
     }
 
     // ---- Bildgenerierung: OpenAI DALL-E 3 UND Google Imagen 3 (Imagen war vorher nur eine Fehlermeldung) ----

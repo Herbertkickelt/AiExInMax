@@ -1,13 +1,15 @@
 package com.ghostmax;
 
 import org.junit.Test;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.*;
 import static org.junit.Assert.*;
 
 /** #16: Provider-Register und URL-Normalisierung - die Logik, die jede Anfrage durchlaeuft. */
 public class ApiClientTest {
 
-    private static final Set<String> TYPES = new HashSet<>(Arrays.asList("openai", "gemini", "anthropic", "local", "uai"));
+    private static final Set<String> TYPES = new HashSet<>(Arrays.asList("openai", "gemini", "anthropic", "local", "uai", "gradio"));
 
     // ---------- normalizeUrl ----------
 
@@ -51,11 +53,61 @@ public class ApiClientTest {
         assertEquals("", ApiClient.normalizeUrl("   ", "openai"));
     }
 
+    @Test public void gradioBaseKeepsHostOnly() {
+        assertEquals(ApiClient.HF_GEMMA_HOST, ApiClient.normalizeUrl(ApiClient.HF_GEMMA_HOST + "/", "gradio"));
+        assertEquals(ApiClient.HF_GEMMA_HOST, ApiClient.normalizeUrl(ApiClient.HF_GEMMA_HOST + "/gradio_api", "gradio"));
+        assertFalse(ApiClient.normalizeUrl(ApiClient.HF_GEMMA_HOST, "gradio").contains("chat/completions"));
+    }
+
     // ---------- Register ----------
 
     @Test public void registerHasExpectedSize() {
-        assertTrue(ApiClient.ALL_PROVIDERS.length >= 38);
+        assertTrue(ApiClient.ALL_PROVIDERS.length >= 39);
         assertEquals(ApiClient.ALL_PROVIDERS.length, ApiClient.getBuiltinNames().size());
+    }
+
+    @Test public void anonymousHfSpaceIsKeyless() {
+        ProviderInfo hf = ApiClient.getBuiltin(ApiClient.HF_GEMMA);
+        assertNotNull(hf);
+        assertEquals("gradio", hf.type);
+        assertFalse(hf.needsKey);
+        assertTrue(hf.baseUrl.endsWith(".hf.space"));
+        assertTrue(hf.freeInfo.toLowerCase(Locale.GERMAN).contains("anonym"));
+        assertTrue(hf.freeInfo.toLowerCase(Locale.GERMAN).contains("unzensiert"));   // steuert die Fallback-Reihenfolge bei Uncensored
+        // optionaler HF-Token -> Key-Link muss vorhanden sein, damit der Dialog ihn anbieten kann
+        assertTrue(hf.keyUrl.contains("huggingface.co/settings/tokens"));
+    }
+
+    @Test public void gradioHelpers() throws Exception {
+        // JSON per org.json aufbauen - keine Escapes im Quelltext
+        String gemma = new JSONArray().put(new JSONObject().put("reasoning", "").put("content", "Hallo")).toString();
+        assertEquals("Hallo", ApiClient.extractGradioText(gemma));
+        assertEquals("Text", ApiClient.extractGradioText(new JSONArray().put("Text").toString()));
+        assertEquals("Tief", ApiClient.extractGradioText(new JSONArray().put(new JSONArray().put(new JSONObject().put("text", "Tief"))).toString()));
+        assertTrue(ApiClient.extractGradioText(new JSONArray().put(new JSONObject().put("error", "kaputt")).toString()).startsWith("Fehler"));
+        String quota = new JSONObject().put("error", "You have exceeded your ZeroGPU quota (180s requested vs. 159s left). Try again in 23:58:04. Authenticate").toString();
+        String q = ApiClient.gradioErrorText(quota);
+        assertTrue(q, q.contains("Kontingent") && q.contains("23:58:04"));
+        assertTrue(ApiClient.gradioErrorText("null").startsWith("unbekannter"));
+        assertTrue(ApiClient.gradioErrorText("No GPU was available after 60s").contains("kein GPU"));
+        // Verlauf wird als Text eingebettet, Fehlermeldungen und System-Zeilen uebersprungen
+        List<ChatMessage> h = new ArrayList<>();
+        h.add(new ChatMessage(ChatMessage.TYPE_SYSTEM, "sys", false));
+        h.add(new ChatMessage(ChatMessage.TYPE_USER, "Hallo", false));
+        h.add(new ChatMessage(ChatMessage.TYPE_ASSISTANT, "Fehler: x", true));
+        h.add(new ChatMessage(ChatMessage.TYPE_ASSISTANT, "Hi!", false));
+        String ctx = ApiClient.buildContextText(h, "Weiter", 6);
+        assertEquals("User: Hallo", ctx.split("\n\n")[0]);
+        assertEquals("Assistent: Hi!", ctx.split("\n\n")[1]);
+        assertTrue(ctx.endsWith("User: Weiter"));
+        assertEquals("Solo", ApiClient.buildContextText(null, "Solo", 6));
+    }
+
+    @Test public void noKeyHintNamesAnonymousAlternative() {
+        assertTrue(ApiClient.noKeyHint("NoFilter").toLowerCase(Locale.GERMAN).contains("kein anonymer"));
+        assertTrue(ApiClient.noKeyHint("NoFilter").contains(ApiClient.HF_GEMMA));
+        assertTrue(ApiClient.noKeyHint("Uncensored.ai").contains("email:passwort"));
+        assertTrue(ApiClient.noKeyHint("Groq").contains("console.groq.com"));
     }
 
     @Test public void registerEntriesAreComplete() {
@@ -72,8 +124,8 @@ public class ApiClientTest {
                 assertTrue(name + ": keyUrl leer", p.keyUrl != null && !p.keyUrl.isEmpty());
             } else {
                 assertTrue(name + " braucht keinen Key, hat aber einen Typ mit Key-Pflicht: " + p.type,
-                        p.type.equals("openai") || p.type.equals("local"));
-                assertEquals(name + ": keyUrl sollte leer sein", "", p.keyUrl);
+                        p.type.equals("openai") || p.type.equals("local") || p.type.equals("gradio"));
+                if (!"gradio".equals(p.type)) assertEquals(name + ": keyUrl sollte leer sein", "", p.keyUrl);
             }
         }
     }

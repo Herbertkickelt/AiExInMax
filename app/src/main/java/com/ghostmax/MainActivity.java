@@ -355,7 +355,7 @@ public class MainActivity extends AppCompatActivity {
         // FIX: Key-Hinweis nur, wenn der Provider wirklich einen Key braucht (Pollinations/LocalLLM nie).
         // Kein Persistieren von URL/Modell mehr hier - der Eintrag wird direkt an ApiClient uebergeben.
         if (ApiClient.needsKey(entry.provider, prefs) && ApiClient.keyFor(entry.provider, prefs).isEmpty()) {
-            Toast.makeText(this, "🔑 API-Key für " + entry.provider + " fehlt – Einstellungen → Provider.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "ℹ️ " + ApiClient.noKeyHint(entry.provider), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -700,10 +700,10 @@ public class MainActivity extends AppCompatActivity {
                                 ModelCatalog.ModelEntry selected = orderedEntries.get(which2);
                                 // FIX #14: Katalog-Eintrag nicht mehr als Custom-Provider duplizieren (das hat
                                 // einen zweiten, kaputten Provider angelegt). Stattdessen direkt anwaehlen.
+                                // Ohne Key wird der Eintrag trotzdem gewaehlt: ApiClient antwortet dann anonym
+                                // ueber den HF-Space/Pollinations (siehe callWithFallback) - kein toter Endpunkt mehr.
                                 if (selected.needsKey && ApiClient.keyFor(selected.provider, prefs).isEmpty()) {
-                                    Toast.makeText(this, "🔑 Key für " + selected.provider + " fehlt – bitte hinterlegen.", Toast.LENGTH_LONG).show();
-                                    showProviderDialog(selected.provider);
-                                    return;
+                                    Toast.makeText(this, "ℹ️ " + ApiClient.noKeyHint(selected.provider), Toast.LENGTH_LONG).show();
                                 }
                                 if (!currentFilter().equals(filterType)) {
                                     filterSpinner.setSelection(Arrays.asList(FILTER_OPTIONS).indexOf(filterType));
@@ -900,6 +900,7 @@ public class MainActivity extends AppCompatActivity {
                         String meta = null;
                         if (prefs.getShowProvider()) meta = result.actualProvider + (prefs.getShowLatency() ? " · " + result.latency + "ms" : "");
                         if (prefs.getShowTimestamps()) meta = (meta == null ? "" : meta + " · ") + timeFormat.format(new Date());
+                        if (result.note != null) meta = result.note + (meta == null ? "" : " · " + meta);   // z.B. "Kein Key fuer X - geantwortet hat Y"
                         addMessage(result.text, false, meta);
                         history.add(new ChatMessage(ChatMessage.TYPE_ASSISTANT, result.text, false));
                     }
