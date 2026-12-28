@@ -4,7 +4,9 @@ import okhttp3.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONException;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.util.*;
@@ -65,23 +67,125 @@ public class ApiClient {
         return CLIENT;
     }
 
+    // =====================================================================================
+    // PROVIDER-REGISTER - einzige Quelle der Wahrheit fuer URL/Modell/Key (FIX #14:
+    // vorher doppelt in BUILTIN + getDefaultUrl/getDefaultModel in MainActivity).
+    //
+    // Alle Basis-URLs am 2026-12-28 live geprueft (401/403/402 = Endpunkt existiert, Key noetig;
+    // siehe scripts/verify_catalog.py). Modell-IDs stammen - wo ohne Key moeglich - aus den
+    // Live-/models-Listen (NVIDIA, SambaNova, Venice, Glama, Chutes, Featherless, DeepInfra,
+    // ElectronHub, NagaAI, Inference.net, Synthetic). Der Rest ist mit Standard-IDs belegt.
+    // =====================================================================================
     private static final Map<String,ProviderInfo> BUILTIN = new LinkedHashMap<>();
+    private static void reg(String name, String url, String model, String type, boolean needsKey,
+                            String keyHint, String keyUrl, String freeInfo) {
+        BUILTIN.put(name, new ProviderInfo(name, url, model, type, needsKey, keyHint, keyUrl, freeInfo));
+    }
+    /** OpenAI-kompatibler Provider mit Key-Pflicht. */
+    private static void reg(String name, String url, String model, String keyUrl, String freeInfo) {
+        reg(name, url, model, "openai", true, "API-Key", keyUrl, freeInfo);
+    }
     static {
-        BUILTIN.put("LocalLLM", new ProviderInfo("LocalLLM", "http://127.0.0.1:8080/completion", "", "local"));
-        BUILTIN.put("OpenRouter", new ProviderInfo("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", "openai"));
-        BUILTIN.put("Groq", new ProviderInfo("Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", "openai"));
-        BUILTIN.put("Gemini", new ProviderInfo("Gemini", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", "gemini-2.5-flash", "gemini"));
-        BUILTIN.put("OpenAI", new ProviderInfo("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o", "openai"));
-        BUILTIN.put("Anthropic", new ProviderInfo("Anthropic", "https://api.anthropic.com/v1/messages", "claude-3-5-sonnet-20241022", "anthropic"));
-        BUILTIN.put("DeepSeek API", new ProviderInfo("DeepSeek API", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", "openai"));
-        BUILTIN.put("Google", new ProviderInfo("Google", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", "gemini-2.5-flash", "gemini"));
-        BUILTIN.put("Cerebras", new ProviderInfo("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama3.1-8b", "openai"));
-        BUILTIN.put("Mistral", new ProviderInfo("Mistral", "https://api.mistral.ai/v1/chat/completions", "mistral-large-latest", "openai"));
-        // FIX: Cohere war im zuletzt gepasteten Script komplett verschwunden - wieder da, wie gefordert nichts weglassen
-        BUILTIN.put("Cohere", new ProviderInfo("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "command-r", "openai"));
-        BUILTIN.put("Perplexity", new ProviderInfo("Perplexity", "https://api.perplexity.ai/chat/completions", "llama-3.1-sonar-small-128k-online", "openai"));
+        // ---------- lokal / ohne Key ----------
+        reg("LocalLLM", "http://127.0.0.1:8080/completion", "", "local", false, "", "", "Lokal auf dem Geraet (llama.cpp), gratis");
+        reg("Pollinations", "https://text.pollinations.ai/openai/chat/completions", "openai-fast", "openai", false,
+                "", "", "OHNE Key nutzbar - 1 Antwort / 45 s (Nemotron 3.5 Lightning)");
+
+        // ---------- OpenAI-kompatibel, dauerhaft kostenlos ----------
+        reg("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free",
+                "https://openrouter.ai/keys", "Gratis-Modelle (:free), sonst Pay-as-you-go");
+        reg("Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile",
+                "https://console.groq.com/keys", "Gratis-Tier (ca. 30 Anfragen/min)");
+        reg("GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4o-mini",
+                "https://github.com/settings/tokens", "Gratis mit GitHub-Token (rate-limitiert)");
+        reg("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvidia/nemotron-3.5-lightning-30b-a3b",
+                "https://build.nvidia.com", "Gratis (40 Anfragen/min), Nemotron/GLM/Qwen");
+        reg("HuggingFace", "https://router.huggingface.co/v1/chat/completions", "openai/gpt-oss-20b",
+                "https://huggingface.co/settings/tokens", "Gratis (rate-limitiert)");
+        reg("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "gpt-oss-120b",
+                "https://cloud.sambanova.ai/apis", "Gratis-Tier (GLM-5.3, gpt-oss, Gemma 4)");
+        reg("Z.ai", "https://api.z.ai/api/paas/v4/chat/completions", "glm-4.5-flash",
+                "https://z.ai/manage-apikey/apikey-list", "GLM-4.5-Flash ist gratis");
+        reg("DashScope", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen-plus",
+                "https://dashscope.console.aliyun.com/apiKey", "Alibaba Qwen: 1 Mio. Gratis-Token");
+        reg("ModelScope", "https://api-inference.modelscope.cn/v1/chat/completions", "Qwen/Qwen3-235B-A22B",
+                "https://modelscope.cn/my/myaccesstoken", "2000 Gratis-Anfragen/Tag");
+        reg("SiliconFlow", "https://api.siliconflow.cn/v1/chat/completions", "Qwen/Qwen2.5-7B-Instruct",
+                "https://cloud.siliconflow.cn/account/ak", "Gratis-Kleinmodelle + 14 CNY Startguthaben");
+        reg("Chutes", "https://llm.chutes.ai/v1/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash",
+                "https://llm.chutes.ai", "Gratis-Tagesbudget (DeepSeek/GLM/Qwen/Kimi)");
+        reg("Glama", "https://glama.ai/api/gateway/openai/v1/chat/completions", "openrouter/free",
+                "https://glama.ai/settings", "openrouter/free + ling-3.1-flash fuer $0");
+        reg("Synthetic", "https://api.synthetic.new/v1/chat/completions", "hf:openai/gpt-oss-120b",
+                "https://synthetic.new", "Gratis-Startguthaben");
+        reg("Inference.net", "https://api.inference.net/v1/chat/completions", "glm-5.3-flash",
+                "https://inference.net", "Gratis-Tier (GLM/DeepSeek/Gemini)");
+        reg("Venice AI", "https://api.venice.ai/api/v1/chat/completions", "venice-uncensored-1-2",
+                "https://venice.ai/settings/api", "Gratis-Tier (Diem), unzensierte Modelle");
+        reg("Featherless", "https://api.featherless.ai/v1/chat/completions", "OpenUncensored/Muse-Glimmer-1.5-30B-Uncensored",
+                "https://featherless.ai/dashboard/api-keys", "7 Tage gratis, unzensierte Finetunes");
+        reg("ElectronHub", "https://api.electronhub.ai/v1/chat/completions", "llama-3.1-8b-lexi-uncensored-v2",
+                "https://electronhub.ai", "Gratis-Tier (Discord-Login), unzensierte Modelle");
+        reg("NagaAI", "https://api.naga.ac/v1/chat/completions", "thedrummer/cydonia-24b-v4.1",
+                "https://naga.ac", "Gratis-Tier (Discord-Login), unzensierte Modelle");
+
+        // ---------- OpenAI-kompatibel, Startguthaben / Bezahlt ----------
+        reg("DeepSeek API", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat",
+                "https://platform.deepseek.com/api_keys", "Sehr guenstig, kein Gratis-Tier");
+        reg("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama3.1-8b",
+                "https://cloud.cerebras.ai/account/api-keys", "Gratis-Tier, extrem schnell");
+        reg("Mistral", "https://api.mistral.ai/v1/chat/completions", "mistral-small-3.2-24b-instruct",
+                "https://console.mistral.ai/api-keys/", "Gratis-Tier (La Plateforme, 1 Anfrage/s)");
+        reg("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "command-r",
+                "https://dashboard.cohere.com/api-keys", "Trial-Keys: 1000 Anfragen/min gratis");
+        reg("Perplexity", "https://api.perplexity.ai/chat/completions", "sonar",
+                "https://www.perplexity.ai/settings/api", "Mit Websuche, kein Gratis-Tier");
+        reg("Together", "https://api.together.xyz/v1/chat/completions", "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "https://api.together.xyz/settings/api-keys", "$1 Startguthaben");
+        reg("Fireworks", "https://api.fireworks.ai/inference/v1/chat/completions", "accounts/fireworks/models/llama-v3p3-70b-instruct",
+                "https://fireworks.ai/account/api-keys", "$1 Startguthaben");
+        reg("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash",
+                "https://deepinfra.com/dash/api_keys", "$1 Startguthaben, sehr guenstig");
+        reg("NEBIUS", "https://api.studio.nebius.com/v1/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash",
+                "https://studio.nebius.ai/settings/api-keys", "$1 Startguthaben");
+        reg("Moonshot", "https://api.moonshot.ai/v1/chat/completions", "kimi-k2-0711-preview",
+                "https://platform.moonshot.ai/api-keys", "$5 Startguthaben (Kimi)");
+        reg("Infermatic", "https://api.infermatic.ai/v1/chat/completions", "thedrummer/cydonia-24b-v4.1",
+                "https://infermatic.ai/dashboard/api-keys", "$5 Startguthaben, unzensierte Modelle");
+        reg("NanoGPT", "https://nano-gpt.com/api/v1/chat/completions", "chatgpt-4o-latest",
+                "https://nano-gpt.com/settings/api-keys", "$1 Startguthaben, anonym moeglich");
+        reg("Scaleway", "https://api.scaleway.ai/v1/chat/completions", "llama-3.3-70b-instruct",
+                "https://console.scaleway.com/project/credentials", "Generative-APIs im Beta gratis");
+        reg("NoFilter", "https://chat.nofilter.ai/api/v1/chat/completions", "standard",
+                "https://nofilter.ai/uncensored-llms/#pricing", "KEIN Gratis-Tier: Business-Zugang ab $79/Monat, OpenAI-kompatibel");
+
+        // ---------- andere Protokolle ----------
+        reg("Gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", "gemini-2.5-flash",
+                "gemini", true, "API-Key", "https://aistudio.google.com/apikey", "Google AI Studio: Gratis-Tier");
+        reg("Google", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", "gemini-2.5-flash",
+                "gemini", true, "API-Key", "https://aistudio.google.com/apikey", "Google AI Studio: Gratis-Tier");
+        reg("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o",
+                "https://platform.openai.com/api-keys", "Kein Gratis-Tier");
+        reg("Anthropic", "https://api.anthropic.com/v1/messages", "claude-3-5-sonnet-20241022",
+                "anthropic", true, "API-Key", "https://console.anthropic.com/settings/keys", "Kein Gratis-Tier");
+
+        // ---------- uncensored.ai (eigenes Protokoll, Login mit Email+Passwort, 3 Antworten/Tag gratis) ----------
+        reg("Uncensored.ai", "https://xpasfhcxsldtjymqemey.supabase.co", "default", "uai", true,
+                "email:passwort", "https://uncensored.ai", "Gratis-Account: 3 Antworten/Tag (Pro 9,99 $/Monat)");
     }
     public static final String[] ALL_PROVIDERS = BUILTIN.keySet().toArray(new String[0]);
+
+    public static ProviderInfo getBuiltin(String name) { return BUILTIN.get(name); }
+    public static String getDefaultUrl(String name) { ProviderInfo b = BUILTIN.get(name); return b == null ? "" : b.baseUrl; }
+    public static String getDefaultModel(String name) { ProviderInfo b = BUILTIN.get(name); return b == null ? "" : b.model; }
+
+    /** Braucht dieser Provider (built-in oder custom) einen Key? */
+    public static boolean needsKey(String name, Prefs prefs) {
+        ProviderInfo b = BUILTIN.get(name);
+        if (b != null) return b.needsKey;
+        for (CustomProvider cp : prefs.getCustomProviders()) if (cp.name.equals(name)) return !cp.baseUrl.contains("text.pollinations.ai");
+        return true;
+    }
 
     public static class Result {
         public String text; public String actualProvider; public boolean isError;
@@ -97,6 +201,39 @@ public class ApiClient {
         return names;
     }
 
+    /** Key fuer einen Provider:Prefs-Override, sonst der im Custom-Provider gespeicherte Key. */
+    static String keyFor(String provider, Prefs prefs) {
+        String key = prefs.getApiKey(provider);
+        if (!key.isEmpty()) return key;
+        for (CustomProvider cp : prefs.getCustomProviders()) if (cp.name.equals(provider)) return cp.apiKey == null ? "" : cp.apiKey;
+        return "";
+    }
+
+    /**
+     * ProviderInfo fuer den aktuell im Modell-Spinner gewaehlten Katalog-Eintrag.
+     * Rangfolge URL/Modell: 1. expliziter User-Override aus den Einstellungen, 2. Katalog-Eintrag,
+     * 3. Provider-Default. Dadurch funktionieren mehrere Modelle desselben Providers (z.B. 20
+     * OpenRouter-Modelle) - vorher wurde nur das erste gewaehlte Modell pro Provider gespeichert.
+     */
+    static ProviderInfo infoForEntry(ModelCatalog.ModelEntry entry, Prefs prefs) {
+        ProviderInfo builtin = BUILTIN.get(entry.provider);
+        String type = builtin != null ? builtin.type : customType(entry.provider, prefs);
+        String url = prefs.getProviderUrl(entry.provider);
+        if (url.isEmpty()) url = entry.apiBase != null && !entry.apiBase.isEmpty() ? entry.apiBase : (builtin != null ? builtin.baseUrl : "");
+        String model = prefs.getProviderModel(entry.provider);
+        if (model.isEmpty()) model = entry.modelId != null && !entry.modelId.isEmpty() ? entry.modelId : (builtin != null ? builtin.model : "");
+        boolean needsKey = builtin != null ? builtin.needsKey : entry.needsKey;
+        String keyHint = builtin != null ? builtin.keyHint : "API-Key";
+        String keyUrl = builtin != null ? builtin.keyUrl : "";
+        String freeInfo = builtin != null ? builtin.freeInfo : (entry.description == null ? "" : entry.description);
+        return new ProviderInfo(entry.provider, normalizeUrl(url, type), model, type, needsKey, keyHint, keyUrl, freeInfo);
+    }
+
+    private static String customType(String name, Prefs prefs) {
+        for (CustomProvider cp : prefs.getCustomProviders()) if (cp.name.equals(name)) return cp.type == null ? "openai" : cp.type;
+        return "openai";
+    }
+
     private static ProviderInfo getProviderInfo(String name, Prefs prefs) {
         String url = prefs.getProviderUrl(name);
         String model = prefs.getProviderModel(name);
@@ -104,10 +241,17 @@ public class ApiClient {
         if (builtin != null) {
             if (url.isEmpty()) url = builtin.baseUrl;
             if (model.isEmpty()) model = builtin.model;
-            return new ProviderInfo(name, normalizeUrl(url, builtin.type), model, builtin.type);
+            return new ProviderInfo(name, normalizeUrl(url, builtin.type), model, builtin.type,
+                    builtin.needsKey, builtin.keyHint, builtin.keyUrl, builtin.freeInfo);
         }
         for (CustomProvider cp : prefs.getCustomProviders()) {
-            if (cp.name.equals(name)) return new ProviderInfo(cp.name, normalizeUrl(cp.baseUrl, "openai"), cp.model, "openai");
+            if (cp.name.equals(name)) {
+                String type = cp.type == null ? "openai" : cp.type;
+                boolean needsKey = !"local".equals(type) && !cp.baseUrl.contains("text.pollinations.ai");
+                return new ProviderInfo(cp.name, normalizeUrl(url.isEmpty() ? cp.baseUrl : url, type),
+                        model.isEmpty() ? cp.model : model, type, needsKey, "uai".equals(type) ? "email:passwort" : "API-Key",
+                        "uai".equals(type) ? "https://uncensored.ai" : "", "");
+            }
         }
         return null;
     }
@@ -133,40 +277,59 @@ public class ApiClient {
             if (!u.endsWith("/completion") && !u.endsWith("/chat/completions")) u = u + "/completion";
             return u;
         }
+        if ("uai".equals(type)) {
+            // Supabase-Projekt-Basis; der Chat-Endpoint wird in callUncensoredAI angehaengt.
+            if (u.endsWith("/chat-streaming")) u = u.substring(0, u.length() - "/functions/v1/chat-streaming".length());
+            else if (u.endsWith("/functions/v1")) u = u.substring(0, u.length() - "/functions/v1".length());
+            return u;
+        }
         // openai-kompatibel
         if (!u.endsWith("/chat/completions")) u = u + "/chat/completions";
         return u;
     }
 
     // Gibt alle Provider zurueck, die fuer einen Fallback ueberhaupt in Frage kommen:
-    // nur solche mit API-Key (plus LocalLLM).
+    // Provider OHNE Key-Pflicht (Pollinations) immer, sonst nur mit API-Key, LocalLLM nur wenn erreichbar.
     public static List<String> getFallbackCandidates(Prefs prefs, String exclude) {
         List<String> list = new ArrayList<>();
         for (String p : ALL_PROVIDERS) {
             if (p.equals(exclude)) continue;
-            if ("LocalLLM".equals(p) || !prefs.getApiKey(p).isEmpty()) list.add(p);
+            if ("LocalLLM".equals(p)) { list.add(p); continue; }
+            if (!needsKey(p, prefs) || !prefs.getApiKey(p).isEmpty()) list.add(p);
         }
         return list;
     }
 
     public static Result callWithFallback(String prefProvider, Prefs prefs, List<ChatMessage> history, String userText, String category) {
+        return callWithFallback(getProviderInfo(prefProvider, prefs), prefProvider, category, prefs, history, userText);
+    }
+
+    /** Haupt-Einstiegspunkt der UI: der gewaehlte Katalog-Eintrag bestimmt Provider, Modell und URL. */
+    public static Result callWithFallback(ModelCatalog.ModelEntry entry, Prefs prefs, List<ChatMessage> history, String userText) {
+        return callWithFallback(infoForEntry(entry, prefs), entry.provider, entry.category, prefs, history, userText);
+    }
+
+    private static Result callWithFallback(ProviderInfo info, String prefProvider, String category,
+                                           Prefs prefs, List<ChatMessage> history, String userText) {
+        if (info == null) return new Result("Provider nicht gefunden", prefProvider, true);
         if ("Image".equalsIgnoreCase(category)) {
             long start = System.currentTimeMillis();
-            Result r = generateImage(prefProvider, prefs, userText);
+            Result r = generateImage(info, prefs, userText);
             r.latency = System.currentTimeMillis() - start;
             return r;
         }
         String sysPrompt = prefs.getSystemPrompt();
         long start = System.currentTimeMillis();
-        Result r = callSingle(prefProvider, prefs, history, userText, sysPrompt);
+        Result r = callSingle(info, prefs, history, userText, sysPrompt);
         r.latency = System.currentTimeMillis()-start;
         if (!r.isError || !prefs.getFallbackEnabled()) return r;
-        // FIX #4: frueher wurden ALLE 12 Provider durchprobiert - auch ohne API-Key und
-        // LocalLLM mit 30s-Connect-Timeout. Jetzt: nur Provider mit Key, LocalLLM nur wenn erreichbar.
+        // FIX #4: frueher wurden ALLE Provider durchprobiert - auch ohne API-Key und
+        // LocalLLM mit 30s-Connect-Timeout. Jetzt: nur Provider mit Key oder ohne Key-Pflicht,
+        // LocalLLM nur wenn erreichbar. Pollinations (keyless) ist damit immer eine Rettungsinsel.
         for (String cand : getFallbackCandidates(prefs, prefProvider)) {
             if ("LocalLLM".equals(cand) && !isPortOpen("127.0.0.1", 8080, 400)) continue;
             long fbs = System.currentTimeMillis();
-            Result alt = callSingle(cand, prefs, history, userText, sysPrompt);
+            Result alt = callSingle(getProviderInfo(cand, prefs), prefs, history, userText, sysPrompt);
             alt.latency = System.currentTimeMillis()-fbs;
             if (!alt.isError) return alt;
         }
@@ -180,11 +343,12 @@ public class ApiClient {
         } catch (Exception e) { return false; }
     }
 
-    private static Result callSingle(String provider, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) {
-        ProviderInfo info = getProviderInfo(provider, prefs);
-        if (info == null) return new Result("Provider nicht gefunden", provider, true);
-        String key = prefs.getApiKey(provider);
-        if (!"LocalLLM".equals(provider) && key.isEmpty()) return new Result("Kein API-Key für "+provider, provider, true);
+    private static Result callSingle(ProviderInfo info, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) {
+        String provider = info.name;
+        String key = keyFor(provider, prefs);
+        // FIX: Key-Pflicht haengt jetzt am Provider (needsKey), nicht mehr am Namen "LocalLLM" -
+        // dadurch funktioniert Pollinations ganz ohne Key.
+        if (info.needsKey && key.isEmpty()) return new Result("Kein API-Key für "+provider, provider, true);
         try {
             String text;
             if ("local".equals(info.type)) {
@@ -193,6 +357,8 @@ public class ApiClient {
                 text = callGemini(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             } else if ("anthropic".equals(info.type)) {
                 text = callAnthropic(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
+            } else if ("uai".equals(info.type)) {
+                text = callUncensoredAI(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             } else {
                 text = callOpenAICompatible(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             }
@@ -225,6 +391,19 @@ public class ApiClient {
         } catch (Exception e) {
             return "Lokaler Fehler: " + e.getMessage();
         }
+    }
+
+    /** Nachrichtenliste (ohne Fehler-Meldungen, ab Historie-Fenster) + neue User-Nachricht. */
+    private static JSONArray buildMessages(Prefs prefs, List<ChatMessage> history, String userText) throws JSONException {
+        JSONArray msgs = new JSONArray();
+        int ws = Math.max(0, history.size()-prefs.getHistoryWindow());
+        for (int i=ws; i<history.size(); i++) {
+            ChatMessage m = history.get(i);
+            if (m.isError) continue;
+            msgs.put(new JSONObject().put("role", m.type==ChatMessage.TYPE_USER?"user":"assistant").put("content", m.text));
+        }
+        msgs.put(new JSONObject().put("role","user").put("content", userText));
+        return msgs;
     }
 
     private static String callGemini(String url, String key, String model, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) throws IOException {
@@ -266,14 +445,7 @@ public class ApiClient {
 
     private static String callAnthropic(String url, String key, String model, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) throws IOException {
         try {
-            JSONArray msgs = new JSONArray();
-            int ws = Math.max(0, history.size()-prefs.getHistoryWindow());
-            for (int i=ws; i<history.size(); i++) {
-                ChatMessage m = history.get(i);
-                if (m.isError) continue;
-                msgs.put(new JSONObject().put("role", m.type==ChatMessage.TYPE_USER?"user":"assistant").put("content", m.text));
-            }
-            msgs.put(new JSONObject().put("role","user").put("content", userText));
+            JSONArray msgs = buildMessages(prefs, history, userText);
             JSONObject body = new JSONObject();
             body.put("model", model);
             body.put("messages", msgs);
@@ -305,13 +477,8 @@ public class ApiClient {
         try {
             JSONArray msgs = new JSONArray();
             if (sysPrompt != null && !sysPrompt.trim().isEmpty()) msgs.put(new JSONObject().put("role","system").put("content",sysPrompt));
-            int ws = Math.max(0, history.size()-prefs.getHistoryWindow());
-            for (int i=ws; i<history.size(); i++) {
-                ChatMessage m = history.get(i);
-                if (m.isError) continue;
-                msgs.put(new JSONObject().put("role", m.type==ChatMessage.TYPE_USER?"user":"assistant").put("content", m.text));
-            }
-            msgs.put(new JSONObject().put("role","user").put("content", userText));
+            JSONArray conv = buildMessages(prefs, history, userText);
+            for (int i = 0; i < conv.length(); i++) msgs.put(conv.get(i));
             JSONObject body = new JSONObject(); body.put("model",model); body.put("messages",msgs);
             body.put("temperature",prefs.getTemperature()); body.put("max_tokens",prefs.getMaxTokens());
             Request.Builder builder = new Request.Builder().url(url);
@@ -320,9 +487,23 @@ public class ApiClient {
             for (int attempt=0; attempt<2; attempt++) {
                 try (Response r = execute(clientFor(url).newCall(req))) {
                     String json = r.body().string();
-                    if (r.isSuccessful()) return new JSONObject(json).getJSONArray("choices")
-                            .getJSONObject(0).getJSONObject("message").getString("content");
-                    if (r.code()<500 || attempt==1) return "Fehler "+r.code()+": "+json;
+                    if (r.isSuccessful()) {
+                        JSONObject obj = new JSONObject(json);
+                        // Manche Gateways liebern bei Ueberlastung 200 + error-Body
+                        if (obj.has("error") && !obj.has("choices")) return "Fehler: " + obj.get("error");
+                        JSONArray choices = obj.optJSONArray("choices");
+                        if (choices == null || choices.length() == 0) return "Keine Antwort vom Modell.";
+                        JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+                        String content = msg == null ? null : msg.optString("content", null);
+                        if (content == null) content = choices.getJSONObject(0).optString("text", "Keine Antwort");
+                        return content;
+                    }
+                    // FIX: 429 (Rate-Limit) bei Pollinations = 45-Sekunden-Sperre -> verstaendliche Meldung
+                    if (r.code() == 402 || r.code() == 429) {
+                        return "Fehler " + r.code() + " (Rate-Limit): " + shorten(json, 220)
+                                + (url.contains("pollinations") ? "\n↳ Gratis-Limit: 1 Antwort alle 45 s. Kurz warten und erneut senden." : "\n↳ Tages-/Minuten-Limit erreicht. Anderen Provider waehlen.");
+                    }
+                    if (r.code()<500 || attempt==1) return "Fehler "+r.code()+": "+shorten(json, 400);
                 } catch (IOException e) { if (attempt==1) return ioError(e); }  // FIX #7
                 catch (Exception e) { if (attempt==1) return "Parsing-Fehler: "+e.getMessage(); }
             }
@@ -330,6 +511,120 @@ public class ApiClient {
         } catch (Exception e) {
             return "Parsing-Fehler: "+e.getMessage();
         }
+    }
+
+    private static String shorten(String s, int max) {
+        if (s == null) return "";
+        String t = s.trim();
+        return t.length() <= max ? t : t.substring(0, max) + "…";
+    }
+
+    // =====================================================================================
+    // uncensored.ai - eigenes Protokoll (Typ "uai").
+    // Die Webseite ist eine Supabase-App: Chat laeuft ueber die Edge-Funktion
+    //   POST {base}/functions/v1/chat-streaming   (SSE-Stream im OpenAI-Delta-Format)
+    // Login ueber Supabase Password-Grant am Legacy-Projekt. Der "API-Key" ist hier
+    // "email:passwort" (oder ein bereits vorhandenes Access-Token, beginnt mit "eyJ").
+    // Gratis-Account: 3 Antworten/Tag (serverseitig erzwungen), Pro: 9,99 $/Monat.
+    // =====================================================================================
+    private static final String UAI_AUTH_BASE = "https://mkstqjtsujvcaobdksxs.supabase.co";
+    private static final String UAI_AUTH_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1rc3RxanRzdWp2Y2FvYmRrc3hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTI3NzQyNjksImV4cCI6MjA2ODM1MDI2OX0.suu2A2fAcdJfAG0dOjOjWLfU6BXxNSn5GrbiSSmUiw0";
+    private static final String UAI_ANON = "sb_publishable_ffUSDgpKldxZrcNI8WRaWw_PHdOocvc";
+    private static String uaiToken = null;
+    private static long uaiTokenExp = 0;
+
+    /** Liefert ein Access-Token: entweder der Key selbst (eyJ...) oder per Email+Passwort geholt (1 h gecacht). */
+    private static String uaiToken(String cred) throws IOException, JSONException {
+        if (cred.startsWith("eyJ")) return cred;
+        long now = System.currentTimeMillis() / 1000;
+        if (uaiToken != null && uaiTokenExp - now > 120) return uaiToken;
+        int i = cred.indexOf(':');
+        if (i <= 0 || i == cred.length() - 1) throw new IllegalArgumentException("Key-Format: email:passwort");
+        JSONObject body = new JSONObject().put("email", cred.substring(0, i)).put("password", cred.substring(i + 1))
+                .put("gotrue_meta_security", new JSONObject().put("captcha_token", JSONObject.NULL));
+        Request req = new Request.Builder().url(UAI_AUTH_BASE + "/auth/v1/token?grant_type=password")
+                .addHeader("apikey", UAI_AUTH_ANON).addHeader("Authorization", "Bearer " + UAI_AUTH_ANON)
+                .post(RequestBody.create(MediaType.parse("application/json"), body.toString())).build();
+        try (Response r = execute(clientFor(UAI_AUTH_BASE).newCall(req))) {
+            String json = r.body().string();
+            if (!r.isSuccessful()) {
+                String msg = json;
+                try { msg = new JSONObject(json).optString("msg", json); } catch (JSONException ignored) { }
+                throw new IOException("Login fehlgeschlagen (" + r.code() + "): " + msg);
+            }
+            JSONObject o = new JSONObject(json);
+            uaiToken = o.getString("access_token");
+            uaiTokenExp = o.optLong("expires_at", now + 3600);
+            return uaiToken;
+        }
+    }
+
+    private static String callUncensoredAI(String base, String cred, String model, Prefs prefs,
+                                           List<ChatMessage> history, String userText, String sysPrompt) throws IOException {
+        try {
+            String token = uaiToken(cred);
+            JSONObject body = new JSONObject();
+            body.put("messages", buildMessages(prefs, history, userText));
+            body.put("systemPrompt", sysPrompt == null ? "" : sysPrompt);
+            body.put("isVoiceMode", false);
+            body.put("fileAttachments", new JSONArray());
+            body.put("userId", JSONObject.NULL);
+            body.put("clientSessionId", "ttft_" + System.currentTimeMillis() + "_" + Integer.toHexString(cred.hashCode()));
+            body.put("modelTone", "direct");          // Vorgabe der Webseite (Alternativen: balanced, savage, ...)
+            body.put("responseLength", "standard");   // minimal | standard | enhanced
+            body.put("cleanLanguage", false);
+            body.put("adultContentFilter", false);
+            String url = base + "/functions/v1/chat-streaming";
+            Request req = new Request.Builder().url(url)
+                    .addHeader("Authorization", "Bearer " + token)
+                    .addHeader("apikey", UAI_ANON)
+                    .post(RequestBody.create(MediaType.parse("application/json"), body.toString()))
+                    .build();
+            try (Response r = execute(clientFor(url).newCall(req))) {
+                if (!r.isSuccessful()) {
+                    String json = r.body().string();
+                    if (r.code() == 401) { uaiToken = null; return "Fehler 401 (Uncensored.ai): Login ungültig - Key als 'email:passwort' prüfen."; }
+                    return "Fehler " + r.code() + " (Uncensored.ai): " + shorten(json, 300);
+                }
+                return readSse(r);
+            }
+        } catch (IOException e) {
+            return "Fehler (Uncensored.ai): " + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return "Kein gueltiger Key: " + e.getMessage();
+        } catch (Exception e) {
+            return "Fehler (Uncensored.ai): " + e.getMessage();
+        }
+    }
+
+    /** Liest den SSE-Stream der Edge-Funktion: `data: {"choices":[{"delta":{"content":...}}]}` bis `data: [DONE]`. */
+    private static String readSse(Response r) throws IOException {
+        StringBuilder out = new StringBuilder();
+        BufferedReader rd = new BufferedReader(new InputStreamReader(r.body().byteStream()));
+        String line;
+        while ((line = rd.readLine()) != null) {
+            if (line.isEmpty() || line.startsWith(":")) continue;      // Leerzeilen / Keep-alive
+            if (!line.startsWith("data:")) continue;
+            String d = line.substring(5).trim();
+            if (d.isEmpty()) continue;
+            if ("[DONE]".equals(d)) break;
+            try {
+                JSONObject o = new JSONObject(d);
+                if (o.has("error")) {
+                    String msg = o.optString("message", o.optString("error", "streaming_failed"));
+                    return "Fehler (Uncensored.ai): " + msg + (o.has("fixUrl") ? "\n↳ " + o.optString("fixUrl") : "");
+                }
+                if ("replace".equals(o.optString("type"))) { out.setLength(0); continue; }   // Antwort wird neu gestartet
+                JSONArray ch = o.optJSONArray("choices");
+                if (ch == null || ch.length() == 0) continue;
+                JSONObject c0 = ch.optJSONObject(0);
+                JSONObject delta = c0 == null ? null : c0.optJSONObject("delta");
+                String piece = delta == null ? null : delta.optString("content", null);
+                if (piece != null) out.append(piece);
+            } catch (JSONException ignored) { }
+        }
+        String t = out.toString().trim();
+        return t.isEmpty() ? "Keine Antwort vom Modell (Uncensored.ai - Tageslimit erreicht?)." : t;
     }
 
     // FIX #7: Einheitliche, verstaendliche Meldung fuer Netzwerkfehler (frueher als
@@ -348,31 +643,39 @@ public class ApiClient {
     // ---- Bildgenerierung: OpenAI DALL-E 3 UND Google Imagen 3 (Imagen war vorher nur eine Fehlermeldung) ----
 
     public static Result generateImage(String provider, Prefs prefs, String prompt) {
-        ProviderInfo info = getProviderInfo(provider, prefs);
-        if (info == null) return new Result("Provider nicht gefunden", provider, true);
-        String key = prefs.getApiKey(provider);
-        if (key.isEmpty()) return new Result("Kein API-Key für "+provider, provider, true);
+        return generateImage(getProviderInfo(provider, prefs), prefs, prompt);
+    }
+
+    private static Result generateImage(ProviderInfo info, Prefs prefs, String prompt) {
+        if (info == null) return new Result("Provider nicht gefunden", "", true);
+        String provider = info.name;
+        String key = keyFor(provider, prefs);
+        if (info.needsKey && key.isEmpty()) return new Result("Kein API-Key für "+provider, provider, true);
         try {
-            if ("OpenAI".equals(provider)) return callDalle3(key, prompt);
-            if ("Google".equals(provider)) return callImagen(key, prompt);
+            if ("OpenAI".equals(provider) || info.baseUrl.contains("api.openai.com")) return callDalle3(key, prompt, info.baseUrl);
+            if ("gemini".equals(info.type)) return callImagen(key, prompt, info.model);
             return new Result("Bildgenerierung für " + provider + " ist noch nicht implementiert.", provider, true);
         } catch (Exception e) {
             return new Result("Bild-Fehler: " + e.getMessage(), provider, true);
         }
     }
 
-    private static Result callDalle3(String key, String prompt) throws IOException, JSONException {
+    private static Result callDalle3(String key, String prompt, String chatUrl) throws IOException, JSONException {
+        // /chat/completions -> /images/generations (funktioniert auch mit Override-URL)
+        String imgUrl = chatUrl.endsWith("/chat/completions")
+                ? chatUrl.substring(0, chatUrl.length() - "/chat/completions".length()) + "/images/generations"
+                : "https://api.openai.com/v1/images/generations";
         JSONObject body = new JSONObject();
         body.put("model", "dall-e-3");
         body.put("prompt", prompt);
         body.put("n", 1);
         body.put("size", "1024x1024");
         body.put("response_format", "b64_json");
-        Request req = new Request.Builder().url("https://api.openai.com/v1/images/generations")
+        Request req = new Request.Builder().url(imgUrl)
                 .addHeader("Authorization", "Bearer " + key)
                 .post(RequestBody.create(MediaType.parse("application/json"), body.toString()))
                 .build();
-        try (Response r = CLIENT.newCall(req).execute()) {
+        try (Response r = execute(clientFor(imgUrl).newCall(req))) {
             String json = r.body().string();
             if (!r.isSuccessful()) return new Result("Fehler "+r.code()+": "+json, "OpenAI", true);
             JSONObject obj = new JSONObject(json);
@@ -389,8 +692,9 @@ public class ApiClient {
     // FIX (verifiziert gegen Google-Doku): Imagen laeuft ueber :predict mit instances/parameters,
     // NICHT ueber :generateContent - das vorherige Format war schlicht falsch und haette immer
     // einen Fehler zurueckgegeben. Modellname jetzt auch korrekt versioniert (imagen-3.0-generate-002).
-    private static Result callImagen(String key, String prompt) throws IOException, JSONException {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=" + key;
+    private static Result callImagen(String key, String prompt, String model) throws IOException, JSONException {
+        String m = (model == null || model.isEmpty() || !model.startsWith("imagen")) ? "imagen-3.0-generate-002" : model;
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":predict?key=" + key;
         JSONObject instance = new JSONObject();
         instance.put("prompt", prompt);
         JSONObject parameters = new JSONObject();
@@ -401,12 +705,12 @@ public class ApiClient {
         Request req = new Request.Builder().url(url)
                 .post(RequestBody.create(MediaType.parse("application/json"), body.toString()))
                 .build();
-        try (Response r = CLIENT.newCall(req).execute()) {
+        try (Response r = execute(CLIENT.newCall(req))) {
             String json = r.body().string();
             if (!r.isSuccessful()) return new Result("Fehler "+r.code()+": "+json, "Google", true);
             JSONObject obj = new JSONObject(json);
             JSONArray predictions = obj.optJSONArray("predictions");
-            if (predictions == null || predictions.length() == 0) return new Result("Kein Bild erhalten", "Google", true);
+            if (predictions == null || predictions.length() == 0) return new Result("Keine Bild erhalten", "Google", true);
             String b64 = predictions.getJSONObject(0).getString("bytesBase64Encoded");
             Result res = new Result("🖼️ Bild erzeugt (Imagen 3)", "Google", false);
             res.isImage = true;

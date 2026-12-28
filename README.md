@@ -1,19 +1,23 @@
 # GhostMax – Maximum All-in-One AI Chat App
 
-**Android AI-Chat-Client mit 12 Providern, verifiziertem Modell-Katalog, unzensierten Modellen, Persönlichkeits-Manager, lokaler Inferenz und Tor-Support.**
+**Android AI-Chat-Client mit 38 Providern (davon 20 mit Gratis-Tier), 141 Modellen im live verifizierten Katalog, unzensierten Modellen, Code-Boxen mit Kopier-Button, Persönlichkeits-Manager, lokaler Inferenz und Tor-Support.**
 
 [![Android CI](https://github.com/Herbertkickelt/AiExInMax/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Herbertkickelt/AiExInMax/actions/workflows/android-ci.yml)
 
 ## Features
-- 🤖 **12 eingebaute Provider**: OpenRouter, Groq, Cerebras, Mistral, Cohere, Perplexity, DeepSeek, Gemini/Google, OpenAI, Anthropic, LocalLLM
-- 🔞 **Unzensierte Modelle** (Dolphin Venice, Cydonia, UnslopNemo, Skyfall, MythoMax, Lunaris) – eigene Kategorie im Dropdown
-- 🆓 **11 kostenlose Modelle**, live gegen die OpenRouter-API verifiziert (`scripts/verify_catalog.py` läuft in der CI)
+- 🤖 **38 eingebaute Provider** in einem Register (URL, Modell, Protokoll, Key-Link, Gratis-Info) – OpenAI-kompatibel, Gemini nativ, Anthropic, llama.cpp, Uncensored.ai
+- 🚀 **Sofort nutzbar ohne Key**: Pollinations (`openai-fast`, 1 Antwort/45 s) – kein Account nötig
+- 🆓 **20 Provider mit Gratis-Tier**: OpenRouter (:free), NVIDIA NIM, SambaNova, GitHub Models, HuggingFace, Groq, Cerebras, Mistral, Cohere, Chutes, Glama ($0-Modelle), Synthetic, Inference.net, Z.ai, DashScope, ModelScope, SiliconFlow, Venice, Featherless, ElectronHub, NagaAI, Scaleway
+- 🔞 **35 unzensierte Modelle** (Cydonia, Dolphin Venice, UnslopNemo, Skyfall, MythoMax, Lunaris, Lexi Uncensored, Muse-Glimmer, DeepSeek/GLM/Qwen „UNCENSORED", Gemma Heretic …) – eigene Kategorie im Dropdown
+- 🔓 **Uncensored.ai** integriert: Gratis-Account (3 Antworten/Tag), Login im App mit `email:passwort`, SSE-Streaming-Protokoll reverse-engineered; **nofilter.ai** als OpenAI-kompatibler Provider (Business-Zugang)
+- 📋 **Code-Boxen mit Kopier-Button**: Code-Blöcke in Antworten (``` und ~~~, auch nicht geschlossen) erscheinen als eigene dunkle Box mit Sprache, Zeilenzahl und 📋 Kopieren; Markdown (**fett**, `inline`, Überschriften, Listen) wird dargestellt; Langen-Druck auf eine Antwort kopiert sie komplett
 - 🗂️ **Dropdown-Filter** „No Filter / Filtered" mit Erklärung, Kategorie-Icons (🔞 💻 🧮 🖼️ 🤖) und 🆓-Markierung
 - 🧠 **Eigene Persönlichkeiten** speichern (Name, Prompt, Temperatur, Provider) – 10 vordefiniert
 - 🕵️ **Geheim-Modus**: Verlauf wird nie gespeichert und beim Aktivieren gelöscht; optional Tor (Orbot) oder eigener Proxy; localhost geht immer direkt
 - 🖥️ **Lokaler Server** per Button starten/stoppen (llama.cpp in Termux)
+- ➕ **Eigene Provider** anlegen/bearbeiten/löschen mit Protokoll-Auswahl (OpenAI-kompatibel, Gemini, Anthropic, llama.cpp, Uncensored.ai)
 - 🔒 API-Keys in `EncryptedSharedPreferences` (Android Keystore), kein Cloud-Backup, HTTPS erzwungen außer für localhost
-- ⚙️ **Einstellungen** mit beschrifteten Optionen: Temperatur, Tokens, Historie, Fallback, Dark Mode, Schriftgröße, Auto-Löschen …
+- ⚙️ **Einstellungen**: Provider-Liste mit Key-Status, pro Provider ein Dialog (Key/URL/Modell/Key-Link) statt 100+ Felder; Temperatur, Tokens, Historie, Fallback, Dark Mode, Schriftgröße (jetzt wirklich wirksam), Auto-Löschen …
 - ⏹️ **Stop-Button** bricht laufende HTTP-Anfragen wirklich ab
 
 ## Installation
@@ -28,7 +32,7 @@ sh gradlew assembleDebug
 ```
 
 ## Versionierung
-`version.txt` im Format `<versionName>|<versionCode>` (z. B. `8|8`) – `app/build.gradle` liest beide daraus.
+`version.txt` im Format `<versionName>|<versionCode>` (z. B. `9|9`) – `app/build.gradle` liest beide daraus.
 
 ## Struktur
 ```

@@ -104,8 +104,12 @@ public class Prefs {
         } catch (JSONException ignored) {}
     }
     public void removeCustomProvider(String name) {
-        List<CustomProvider> list = getCustomProviders();
-        list.removeIf(pr -> pr.name.equals(name));
+        List<CustomProvider> out = new ArrayList<>();
+        for (CustomProvider cp : getCustomProviders()) if (!cp.name.equals(name)) out.add(cp);
+        setCustomProviders(out);
+    }
+    /** Ersetzt die komplette Liste (fuer Bearbeiten/Loeschen im ProviderManagerDialog). */
+    public void setCustomProviders(List<CustomProvider> list) {
         try {
             JSONArray arr = new JSONArray();
             for (CustomProvider cp : list) arr.put(cp.toJson());

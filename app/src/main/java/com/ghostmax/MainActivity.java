@@ -44,24 +44,12 @@ public class MainActivity extends AppCompatActivity {
     private static final String CONTROL_URL = "http://127.0.0.1:8888";
     private List<PersonalityManager.Personality> allPers;
     private List<ModelCatalog.ModelEntry> currentModels = new ArrayList<>();
+    // FIX #14: der aktuell gewaehlte Katalog-Eintrag bestimmmt Modell + URL (statt pauschal
+    // prefs.getProviderModel(provider), wodurch mehrere Modelle eines Providers nicht wahlbar waren)
+    private ModelCatalog.ModelEntry currentEntry;
 
     // Geheim-Modus / Proxy
     private boolean secretMode = false;
-
-    private static final Map<String, String> KEY_URLS = new HashMap<>();
-    static {
-        KEY_URLS.put("OpenRouter", "https://openrouter.ai/keys");
-        KEY_URLS.put("Groq", "https://console.groq.com/keys");
-        KEY_URLS.put("OpenAI", "https://platform.openai.com/api-keys");
-        KEY_URLS.put("Anthropic", "https://console.anthropic.com/settings/keys");
-        KEY_URLS.put("Google", "https://ai.google.dev/gemini-api/docs/api-key");
-        KEY_URLS.put("DeepSeek API", "https://platform.deepseek.com/api_keys");
-        KEY_URLS.put("Cerebras", "https://cloud.cerebras.ai/account/api-keys");
-        KEY_URLS.put("Mistral", "https://console.mistral.ai/api-keys/");
-        KEY_URLS.put("Cohere", "https://dashboard.cohere.ai/api-keys");
-        KEY_URLS.put("Perplexity", "https://www.perplexity.ai/settings/api");
-        KEY_URLS.put("LocalLLM", "");
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -100,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
         copyButton = findViewById(R.id.copyButton);
 
         chatAdapter = new ChatAdapter();
+        chatAdapter.setFontSize(prefs.getFontSize());   // Einstellung war bisher gespeichert, aber nie angewendet
         chatRecycler.setLayoutManager(new LinearLayoutManager(this));
         chatRecycler.setAdapter(chatAdapter);
 
@@ -330,7 +319,8 @@ public class MainActivity extends AppCompatActivity {
     private void refreshModels(String filterType) {
         currentModels = new ArrayList<>(ModelCatalog.getByFilterType(filterType));
         for (CustomProvider cp : prefs.getCustomProviders()) {
-            currentModels.add(new ModelCatalog.ModelEntry(cp.name, cp.name, cp.model, "Custom", filterType, "", true, false, cp.baseUrl));
+            boolean keyless = "local".equals(cp.type) || cp.baseUrl.contains("text.pollinations.ai");
+            currentModels.add(new ModelCatalog.ModelEntry(cp.name, cp.name, cp.model, "Custom", filterType, "Eigener Provider", !keyless, keyless, cp.baseUrl));
         }
         List<String> modelNames = new ArrayList<>();
         for (ModelCatalog.ModelEntry e : currentModels) {
@@ -358,17 +348,29 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyModel(ModelCatalog.ModelEntry entry) {
+        currentEntry = entry;
         currentProvider = entry.provider;
         currentCategory = entry.category;
-        // FIX #5: User-Overrides (eigene URL/Modell aus den Einstellungen) nicht mehr
-        // durch jeden Spinner-Wechsel / jede Bildschirm-Rotation überschreiben.
-        if (prefs.getProviderUrl(entry.provider).isEmpty()) prefs.setProviderUrl(entry.provider, entry.apiBase);
-        if (prefs.getProviderModel(entry.provider).isEmpty()) prefs.setProviderModel(entry.provider, entry.modelId);
         inputText.setHint("Nachricht an " + entry.name + " ...");
-        String key = prefs.getApiKey(entry.provider);
-        if (key.isEmpty() && !entry.provider.equals("LocalLLM")) {
-            Toast.makeText(this, "🔑 API-Key für " + entry.provider + " fehlt – Einstellungen öffnen.", Toast.LENGTH_LONG).show();
+        // FIX: Key-Hinweis nur, wenn der Provider wirklich einen Key braucht (Pollinations/LocalLLM nie).
+        // Kein Persistieren von URL/Modell mehr hier - der Eintrag wird direkt an ApiClient uebergeben.
+        if (ApiClient.needsKey(entry.provider, prefs) && ApiClient.keyFor(entry.provider, prefs).isEmpty()) {
+            Toast.makeText(this, "🔑 API-Key für " + entry.provider + " fehlt – Einstellungen → Provider.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Waehlt einen Katalog-Eintrag im Modell-Spinner (falls im aktuellen Filter sichtbar). */
+    private void selectCatalogEntry(ModelCatalog.ModelEntry selected) {
+        for (int mi = 0; mi < currentModels.size(); mi++) {
+            ModelCatalog.ModelEntry e = currentModels.get(mi);
+            if (e.provider.equals(selected.provider) && e.name.equals(selected.name)) {
+                modelSpinner.setSelection(mi);
+                applyModel(currentModels.get(mi));
+                Toast.makeText(this, "✅ " + selected.name + " [" + selected.provider + "] gewählt", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        Toast.makeText(this, "Eintrag im aktuellen Filter nicht sichtbar – Filter wechseln.", Toast.LENGTH_SHORT).show();
     }
 
     private void loadPersonalities() {
@@ -391,50 +393,19 @@ public class MainActivity extends AppCompatActivity {
         int pad = dp(16);
         lay.setPadding(pad, pad, pad, pad);
 
-        for (String prov : ApiClient.ALL_PROVIDERS) {
-            LinearLayout provLayout = new LinearLayout(this);
-            provLayout.setOrientation(LinearLayout.VERTICAL);
-            provLayout.setPadding(0, dp(10), 0, dp(10));
+        // FIX (#19 teilweise): vorher 3 Felder x 25+ Provider in EINEM Dialog = unbenutzbar.
+        // Jetzt: ein Button oeffnet die Provider-Liste, pro Provider ein eigener Dialog.
+        Button provBtn = new Button(this);
+        int withKey = 0;
+        for (String p : ApiClient.getAllProviderNames(prefs)) if (!ApiClient.keyFor(p, prefs).isEmpty()) withKey++;
+        provBtn.setText("🔑 Provider & API-Keys  (" + ApiClient.getAllProviderNames(prefs).size() + " Provider, " + withKey + " mit Key)");
+        provBtn.setOnClickListener(v -> showProviderPicker());
+        lay.addView(provBtn);
 
-            TextView tv = new TextView(this);
-            tv.setText("🔹 " + prov);
-            tv.setTextSize(16);
-            provLayout.addView(tv);
-
-            EditText keyInput = new EditText(this);
-            keyInput.setHint("API-Key");
-            keyInput.setText(prefs.getApiKey(prov));
-            keyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            provLayout.addView(keyInput);
-            keyInput.setTag(prov + "_key");
-
-            EditText urlInput = new EditText(this);
-            urlInput.setHint("URL (überschreibt Standard)");
-            urlInput.setText(prefs.getProviderUrl(prov).isEmpty() ? getDefaultUrl(prov) : prefs.getProviderUrl(prov));
-            provLayout.addView(urlInput);
-            urlInput.setTag(prov + "_url");
-
-            EditText modelInput = new EditText(this);
-            modelInput.setHint("Modell (überschreibt Standard)");
-            modelInput.setText(prefs.getProviderModel(prov).isEmpty() ? getDefaultModel(prov) : prefs.getProviderModel(prov));
-            provLayout.addView(modelInput);
-            modelInput.setTag(prov + "_model");
-
-            String keyUrl = KEY_URLS.get(prov);
-            if (keyUrl != null && !keyUrl.isEmpty()) {
-                Button keyButton = new Button(this);
-                keyButton.setText("🔑 API-Key beziehen");
-                keyButton.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))));
-                provLayout.addView(keyButton);
-            } else {
-                TextView info = new TextView(this);
-                info.setText("(kein API-Key erforderlich)");
-                info.setTextSize(12);
-                info.setTextColor(0xFF888888);
-                provLayout.addView(info);
-            }
-            lay.addView(provLayout);
-        }
+        Button catalogBtn = new Button(this);
+        catalogBtn.setText("📚 KI-Katalog öffnen (" + ModelCatalog.getAll().size() + " Modelle)");
+        catalogBtn.setOnClickListener(v -> { showModelCatalog(); });
+        lay.addView(catalogBtn);
 
         TextView tempLabel = new TextView(this);
         tempLabel.setText("🌡️ Temperatur: Kreativität (0 = präzise, 2 = sehr fantasievoll): " + prefs.getTemperature());
@@ -567,14 +538,6 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("⚙️ Einstellungen")
                 .setView(sc)
                 .setPositiveButton("Speichern", (d, w) -> {
-                    for (String prov : ApiClient.ALL_PROVIDERS) {
-                        EditText k = lay.findViewWithTag(prov + "_key");
-                        if (k != null) prefs.setApiKey(prov, k.getText().toString().trim());
-                        EditText u = lay.findViewWithTag(prov + "_url");
-                        if (u != null) prefs.setProviderUrl(prov, u.getText().toString().trim());
-                        EditText m = lay.findViewWithTag(prov + "_model");
-                        if (m != null) prefs.setProviderModel(prov, m.getText().toString().trim());
-                    }
                     prefs.setTemperature(tempBar.getProgress() / 100.0);
                     prefs.setMaxTokens(tokBar.getProgress());
                     prefs.setSystemPrompt(promptInput.getText().toString().trim());
@@ -589,6 +552,7 @@ public class MainActivity extends AppCompatActivity {
                     prefs.setNotifications(notiCheck.isChecked());
                     prefs.setCopyButton(copyCheck.isChecked());
                     prefs.setFontSize(sizeBar.getProgress() + 10);
+                    chatAdapter.setFontSize(prefs.getFontSize());
                     prefs.setAutoDeleteDays(delBar.getProgress());
                     copyButton.setVisibility(copyCheck.isChecked() ? View.VISIBLE : View.GONE);
 
@@ -598,6 +562,104 @@ public class MainActivity extends AppCompatActivity {
                     refreshModels(currentFilter());
                     Toast.makeText(this, "✅ Einstellungen gespeichert", Toast.LENGTH_SHORT).show();
                 })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Liste aller Provider (built-in + eigene) mit Key-Status; Tap oeffnet den Provider-Dialog. */
+    private void showProviderPicker() {
+        final List<String> names = ApiClient.getAllProviderNames(prefs);
+        List<String> labels = new ArrayList<>();
+        final List<String> ordered = new ArrayList<>();
+        // Reihenfolge: ohne Key nutzbar, dann mit Key, dann ohne Key
+        for (int pass = 0; pass < 3; pass++) {
+            for (String p : names) {
+                boolean needs = ApiClient.needsKey(p, prefs);
+                boolean has = !ApiClient.keyFor(p, prefs).isEmpty();
+                int bucket = !needs ? 0 : (has ? 1 : 2);
+                if (bucket != pass) continue;
+                ProviderInfo b = ApiClient.getBuiltin(p);
+                String status = !needs ? "✅ ohne Key" : (has ? "🔑 Key vorhanden" : "⚠️ kein Key");
+                String free = b != null && b.freeInfo != null && !b.freeInfo.isEmpty() ? "\n     ↳ " + b.freeInfo : "";
+                labels.add((!needs ? "🆓 " : has ? "🔑 " : "▪️ ") + p + "  · " + status + free);
+                ordered.add(p);
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("🔑 Provider – Tippen zum Bearbeiten")
+                .setItems(labels.toArray(new String[0]), (d, which) -> showProviderDialog(ordered.get(which)))
+                .setNegativeButton("Schließen", null)
+                .show();
+    }
+
+    /** Key / URL / Modell eines Providers. URL+Modell leer = Standard (bzw. Katalog-Eintrag) gilt. */
+    private void showProviderDialog(String prov) {
+        ProviderInfo b = ApiClient.getBuiltin(prov);
+        boolean needs = ApiClient.needsKey(prov, prefs);
+        LinearLayout lay = new LinearLayout(this);
+        lay.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        lay.setPadding(pad, pad, pad, pad);
+
+        if (b != null && b.freeInfo != null && !b.freeInfo.isEmpty()) {
+            TextView info = new TextView(this);
+            info.setText((b.freeInfo.toLowerCase(Locale.GERMAN).contains("gratis") || b.freeInfo.contains("$0") ? "🆓 " : "ℹ️ ") + b.freeInfo);
+            info.setTextSize(13);
+            lay.addView(info);
+        }
+        if ("uai".equals(b == null ? "" : b.type)) {
+            TextView uai = new TextView(this);
+            uai.setText("Uncensored.ai: Auf uncensored.ai kostenlosen Account anlegen (Captcha nur im Browser möglich). " +
+                    "Dann hier als Key \"email:passwort\" eintragen. Gratis: 3 Antworten/Tag.");
+            uai.setTextSize(12);
+            lay.addView(uai);
+        }
+
+        EditText keyInput = null;
+        if (needs) {
+            keyInput = new EditText(this);
+            keyInput.setHint(b != null && b.keyHint != null && !b.keyHint.isEmpty() ? b.keyHint : "API-Key");
+            keyInput.setText(ApiClient.keyFor(prov, prefs));
+            keyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            lay.addView(keyInput);
+        } else {
+            TextView nokey = new TextView(this);
+            nokey.setText("✅ Dieser Provider braucht keinen API-Key.");
+            nokey.setTextColor(0xFF2E7D32);
+            lay.addView(nokey);
+        }
+
+        final EditText urlInput = new EditText(this);
+        urlInput.setHint("URL (leer = Standard)");
+        urlInput.setText(prefs.getProviderUrl(prov));
+        lay.addView(urlInput);
+        final EditText modelInput = new EditText(this);
+        modelInput.setHint("Modell (leer = Standard / Katalog)");
+        modelInput.setText(prefs.getProviderModel(prov));
+        lay.addView(modelInput);
+
+        String keyUrl = b == null ? "" : b.keyUrl;
+        if (keyUrl != null && !keyUrl.isEmpty()) {
+            Button keyButton = new Button(this);
+            keyButton.setText(needs ? "🔑 Key / Account erhalten →" : "🌐 Website öffnen →");
+            keyButton.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))));
+            lay.addView(keyButton);
+        }
+
+        final EditText keyField = keyInput;
+        ScrollView sc = new ScrollView(this);
+        sc.addView(lay);
+        new AlertDialog.Builder(this)
+                .setTitle((needs ? "🔑 " : "🆓 ") + prov)
+                .setView(sc)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    if (keyField != null) prefs.setApiKey(prov, keyField.getText().toString().trim());
+                    prefs.setProviderUrl(prov, urlInput.getText().toString().trim());
+                    prefs.setProviderModel(prov, modelInput.getText().toString().trim());
+                    Toast.makeText(this, "✅ " + prov + " gespeichert", Toast.LENGTH_SHORT).show();
+                    if (currentEntry != null && currentEntry.provider.equals(prov)) applyModel(currentEntry);
+                })
+                .setNeutralButton("Zurück", (d, w) -> showProviderPicker())
                 .setNegativeButton("Abbrechen", null)
                 .show();
     }
@@ -636,23 +698,18 @@ public class MainActivity extends AppCompatActivity {
                             .setTitle("🔹 " + filterType)
                             .setItems(itemLabels.toArray(new String[0]), (d2, which2) -> {
                                 ModelCatalog.ModelEntry selected = orderedEntries.get(which2);
-                                String key = prefs.getApiKey(selected.provider);
-                                if (key.isEmpty() && !selected.provider.equals("LocalLLM")) {
-                                    Toast.makeText(this, "🔑 Key für " + selected.provider + " fehlt – bitte in Einstellungen hinterlegen.", Toast.LENGTH_LONG).show();
-                                    showSettingsDialog();
+                                // FIX #14: Katalog-Eintrag nicht mehr als Custom-Provider duplizieren (das hat
+                                // einen zweiten, kaputten Provider angelegt). Stattdessen direkt anwaehlen.
+                                if (selected.needsKey && ApiClient.keyFor(selected.provider, prefs).isEmpty()) {
+                                    Toast.makeText(this, "🔑 Key für " + selected.provider + " fehlt – bitte hinterlegen.", Toast.LENGTH_LONG).show();
+                                    showProviderDialog(selected.provider);
                                     return;
                                 }
-                                String name = selected.name + " (" + selected.provider + ")";
-                                prefs.addCustomProvider(new CustomProvider(name, selected.apiBase, key, selected.modelId, selected.category.toLowerCase()));
-                                Toast.makeText(this, "✅ " + selected.name + " als Provider hinzugefügt!", Toast.LENGTH_LONG).show();
-                                refreshModels(filterType);
-                                for (int mi = 0; mi < currentModels.size(); mi++) {
-                                    if (currentModels.get(mi).name.equals(name)) {
-                                        modelSpinner.setSelection(mi);
-                                        applyModel(currentModels.get(mi));
-                                        break;
-                                    }
+                                if (!currentFilter().equals(filterType)) {
+                                    filterSpinner.setSelection(Arrays.asList(FILTER_OPTIONS).indexOf(filterType));
+                                    refreshModels(filterType);
                                 }
+                                selectCatalogEntry(selected);
                             })
                             .setNegativeButton("Zurück", null)
                             .show();
@@ -814,40 +871,6 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    private String getDefaultUrl(String prov) {
-        switch (prov) {
-            case "LocalLLM": return "http://127.0.0.1:8080/completion";
-            case "OpenRouter": return "https://openrouter.ai/api/v1/chat/completions";
-            case "Groq": return "https://api.groq.com/openai/v1/chat/completions";
-            case "Gemini": case "Google": return "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-            case "OpenAI": return "https://api.openai.com/v1/chat/completions";
-            case "Anthropic": return "https://api.anthropic.com/v1/messages";
-            case "DeepSeek API": return "https://api.deepseek.com/v1/chat/completions";
-            case "Cerebras": return "https://api.cerebras.ai/v1/chat/completions";
-            case "Mistral": return "https://api.mistral.ai/v1/chat/completions";
-            case "Cohere": return "https://api.cohere.ai/compatibility/v1/chat/completions";
-            case "Perplexity": return "https://api.perplexity.ai/chat/completions";
-            default: return "";
-        }
-    }
-
-    private String getDefaultModel(String prov) {
-        switch (prov) {
-            case "LocalLLM": return "";
-            case "OpenRouter": return "meta-llama/llama-3.3-70b-instruct:free";
-            case "Groq": return "llama-3.3-70b-versatile";
-            case "Gemini": case "Google": return "gemini-2.5-flash";
-            case "OpenAI": return "gpt-4o";
-            case "Anthropic": return "claude-3-5-sonnet-20241022";
-            case "DeepSeek API": return "deepseek-chat";
-            case "Cerebras": return "llama3.1-8b";
-            case "Mistral": return "mistral-large-latest";
-            case "Cohere": return "command-r";
-            case "Perplexity": return "llama-3.1-sonar-small-128k-online";
-            default: return "";
-        }
-    }
-
     private void sendMessage() {
         if (isProcessing.get()) return;
         String userText = inputText.getText().toString().trim();
@@ -863,7 +886,10 @@ public class MainActivity extends AppCompatActivity {
         final int gen = ++currentRequestGen;   // FIX #2
         currentThread = new Thread(() -> {
             try {
-                ApiClient.Result result = ApiClient.callWithFallback(currentProvider, prefs, history, userText, currentCategory);
+                final ModelCatalog.ModelEntry entry = currentEntry;
+                ApiClient.Result result = entry != null
+                        ? ApiClient.callWithFallback(entry, prefs, history, userText)
+                        : ApiClient.callWithFallback(currentProvider, prefs, history, userText, currentCategory);
                 runOnUiThread(() -> {
                     if (gen != currentRequestGen || !isProcessing.get()) return;  // FIX #2: veraltete Antwort verwerfen
                     removeLastSystemMessage();

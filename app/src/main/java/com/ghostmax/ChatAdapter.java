@@ -1,10 +1,22 @@
 package com.ghostmax;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.graphics.Typeface;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +39,14 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     private final List<DisplayMessage> items = new ArrayList<>();
+    private float fontSizeSp = 15f;   // Einstellung "Schriftgröße im Chat" (vorher gespeichert, aber nie angewendet)
+
+    public void setFontSize(float sp) {
+        if (sp <= 0) return;
+        boolean changed = fontSizeSp != sp;
+        fontSizeSp = sp;
+        if (changed) notifyDataSetChanged();
+    }
 
     public void add(DisplayMessage m) {
         items.add(m);
@@ -73,7 +93,16 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
         DisplayMessage m = items.get(position);
         MessageViewHolder h = (MessageViewHolder) holder;
-        h.tvText.setText(m.text);
+        Context ctx = h.itemView.getContext();
+
+        if (m.type == TYPE_BOT) {
+            h.tvText.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+            renderBotMessage(h, m, ctx);
+        } else {
+            h.tvText.setText(m.text);
+            if (m.type == TYPE_USER) h.tvText.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+        }
+
         if (h.tvMeta != null) {
             if (m.meta != null && !m.meta.isEmpty()) {
                 h.tvMeta.setVisibility(View.VISIBLE);
@@ -84,6 +113,116 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
     }
 
+    /**
+     * Bot-Antwort: Code-Bloecke (``` ... ```) werden als eigene Box mit Kopier-Button gerendert,
+     * davor/dazwischen/danach stehender Text als normale TextViews. Einfache Markdown-Hervorhebungen
+     * (**fett**, `code`) werden im Text per Span dargestellt.
+     */
+    private void renderBotMessage(MessageViewHolder h, DisplayMessage m, Context ctx) {
+        List<CodeBlockParser.Segment> segs = CodeBlockParser.parse(m.text);
+        boolean hasCode = false;
+        for (CodeBlockParser.Segment s : segs) if (s.isCode) { hasCode = true; break; }
+
+        h.contentContainer.removeAllViews();
+        if (!hasCode) {
+            // Schneller Pfad: kein Code -> eine TextView (wie bisher), aber mit Span-Formatierung
+            h.tvText.setVisibility(View.VISIBLE);
+            h.contentContainer.setVisibility(View.GONE);
+            h.tvText.setText(formatMarkdown(m.text));
+            h.tvText.setOnLongClickListener(v -> { copy(ctx, m.text, "📋 Nachricht kopiert"); return true; });
+            return;
+        }
+
+        h.tvText.setVisibility(View.GONE);
+        h.contentContainer.setVisibility(View.VISIBLE);
+        for (CodeBlockParser.Segment s : segs) {
+            if (s.isCode) {
+                h.contentContainer.addView(inflateCodeBlock(ctx, s));
+            } else {
+                TextView tv = new TextView(ctx);
+                tv.setText(formatMarkdown(s.text));
+                tv.setTextColor(ContextCompat.getColor(ctx, R.color.bubble_bot_text));
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+                tv.setTextIsSelectable(true);
+                tv.setOnLongClickListener(v -> { copy(ctx, m.text, "📋 Nachricht kopiert"); return true; });
+                h.contentContainer.addView(tv);
+            }
+        }
+    }
+
+    private View inflateCodeBlock(Context ctx, CodeBlockParser.Segment s) {
+        View v = LayoutInflater.from(ctx).inflate(R.layout.item_code_block, null, false);
+        TextView tvLang = v.findViewById(R.id.tvLang);
+        TextView tvCode = v.findViewById(R.id.tvCode);
+        TextView btnCopy = v.findViewById(R.id.btnCopy);
+        String lang = s.lang == null || s.lang.isEmpty() ? "code" : s.lang.toLowerCase();
+        tvLang.setText(lang);
+        tvCode.setText(s.text);
+        // Zeilen zaehlen rechts neben der Sprache
+        int lines = s.text.isEmpty() ? 0 : s.text.split("\n", -1).length;
+        tvLang.setText(lang + (lines > 0 ? "  ·  " + lines + " Zeilen" : ""));
+        View.OnClickListener copyClick = (b) -> copy(ctx, s.text, "📋 Code kopiert (" + lang + ")");
+        btnCopy.setOnClickListener(copyClick);
+        tvCode.setOnLongClickListener(x -> { copy(ctx, s.text, "📋 Code kopiert (" + lang + ")"); return true; });
+        return v;
+    }
+
+    private void copy(Context ctx, String text, String toast) {
+        ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("GhostMax", text));
+        Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Minimal-Markdown fuer den Fließtext: **fett**, `inline-code` (monospace), "## Ueberschrift" (fett),
+     * "- Punkt" -> "• Punkt". Die Marker werden entfernt, die Bereiche per Span hervorgehoben.
+     */
+    static CharSequence formatMarkdown(String src) {
+        if (src == null) return "";
+        StringBuilder out = new StringBuilder();
+        List<int[]> bold = new ArrayList<>(), mono = new ArrayList<>();
+        for (String raw : src.split("\n", -1)) {
+            String line = raw;
+            boolean header = false;
+            String t = line.trim();
+            if (t.startsWith("#") && !t.startsWith("#!")) {            // Ueberschrift
+                line = t.replaceFirst("^#+\\s*", "");
+                header = true;
+            } else if (t.startsWith("- ")) {                              // Listenpunkt
+                line = "• " + t.substring(2);
+            } else if (t.matches("^\\d+\\. .*")) {                          // "1. Punkt" -> "1. Punkt" (nur Einrueckung weg)
+                line = t;
+            }
+            if (out.length() > 0) out.append('\n');
+            int start = out.length();
+            int end = inline(line, out, bold, mono);
+            if (header && end > start) bold.add(new int[]{start, end});
+        }
+        SpannableString span = new SpannableString(out);
+        for (int[] r : bold) span.setSpan(new StyleSpan(Typeface.BOLD), r[0], r[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        for (int[] r : mono) span.setSpan(new TypefaceSpan("monospace"), r[0], r[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return span;
+    }
+
+    /** Verarbeitet eine Zeile: entfernt **- und `-Marker, merkt sich die Span-Bereiche. Liefert Endindex im StringBuilder. */
+    private static int inline(String line, StringBuilder out, List<int[]> bold, List<int[]> mono) {
+        int i = 0, n = line.length();
+        while (i < n) {
+            char c = line.charAt(i);
+            if (c == '*' && i + 1 < n && line.charAt(i + 1) == '*') {
+                int j = line.indexOf("**", i + 2);
+                if (j > i + 2) { int s = out.length(); out.append(line, i + 2, j); bold.add(new int[]{s, out.length()}); i = j + 2; continue; }
+            }
+            if (c == '`') {
+                int j = line.indexOf('`', i + 1);
+                if (j > i + 1) { int s = out.length(); out.append(line, i + 1, j); mono.add(new int[]{s, out.length()}); i = j + 1; continue; }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.length();
+    }
+
     @Override
     public int getItemCount() {
         return items.size();
@@ -92,10 +231,12 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     static class MessageViewHolder extends RecyclerView.ViewHolder {
         TextView tvText;
         TextView tvMeta;
+        LinearLayout contentContainer;   // nur im Bot-Layout vorhanden
         MessageViewHolder(View itemView) {
             super(itemView);
             tvText = itemView.findViewById(R.id.tvText);
             tvMeta = itemView.findViewById(R.id.tvMeta);
+            contentContainer = itemView.findViewById(R.id.contentContainer);
         }
     }
 }
