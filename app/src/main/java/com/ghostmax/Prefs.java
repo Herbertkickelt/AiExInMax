@@ -12,16 +12,26 @@ import java.util.List;
 public class Prefs {
     private SharedPreferences sp;
     private boolean secureMode = false;
+    private boolean plaintextFallback = false;   // FIX #18
 
     public Prefs(Context ctx) {
         try {
             sp = CryptoHelper.getEncryptedPrefs(ctx);
         } catch (Exception e) {
             sp = ctx.getSharedPreferences("ghostmax_fallback", Context.MODE_PRIVATE);
+            plaintextFallback = true;
         }
+        // FIX: Secret-Modus ueberlebt jetzt den App-Neustart (vorher nur im RAM)
+        secureMode = sp.getBoolean("secure_mode", false);
     }
 
-    public void setSecureMode(boolean enabled) { this.secureMode = enabled; }
+    /** true, wenn die verschluesselten Prefs nicht verfuegbar waren und Keys unverschluesselt landen wuerden. */
+    public boolean isPlaintextFallback() { return plaintextFallback; }
+
+    public void setSecureMode(boolean enabled) {
+        this.secureMode = enabled;
+        sp.edit().putBoolean("secure_mode", enabled).apply();
+    }
     public boolean isSecureMode() { return secureMode; }
 
     public String getApiKey(String provider) { return sp.getString("key_" + provider, ""); }
@@ -32,6 +42,10 @@ public class Prefs {
     public void setProviderModel(String provider, String model) { sp.edit().putString("model_" + provider, model).apply(); }
     public String getHistory() { return sp.getString("chat_history", "[]"); }
     public void saveHistory(String json) { if (!secureMode) sp.edit().putString("chat_history", json).apply(); }
+    /** FIX #10: Loescht die gespeicherte Historie wirklich (auch zur Laufzeit, nicht nur .apply-Queue). */
+    public void wipeHistory() {
+        sp.edit().remove("chat_history").commit();
+    }
     public double getTemperature() { return sp.getFloat("temperature", 0.7f); }
     public void setTemperature(double v) { sp.edit().putFloat("temperature", (float) v).apply(); }
     public int getMaxTokens() { return sp.getInt("max_tokens", 1024); }

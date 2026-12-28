@@ -67,6 +67,17 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        // FIX: Secret-Modus nach Neustart wiederherstellen (Menütitel + Historie bleibt leer)
+        secretMode = prefs.isSecureMode();
+        if (prefs.isPlaintextFallback()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("⚠️ Sicherheitshinweis")
+                    .setMessage("Der verschlüsselte Speicher ist auf diesem Gerät nicht verfügbar. "
+                            + "API-Keys werden dann unverschlüsselt gespeichert.\n\n"
+                    + "Möglichst keine Keys hinterlegen oder Gerät/Keystore prüfen.")
+                    .setPositiveButton("OK", null)
+                    .show();
+        }
         if (prefs.getDarkMode()) AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         currentPersonality = prefs.getPersonality();
         PersonalityManager.Personality p = PersonalityManager.findByName(currentPersonality, prefs);
@@ -145,7 +156,11 @@ public class MainActivity extends AppCompatActivity {
         copyButton.setOnClickListener(v -> copyLastMessage());
 
         loadHistory();
-        addSystemMessage("GhostMax bereit");
+        if (secretMode) {
+            addSystemMessage("🕵️ Geheim-Modus aktiv – Verlauf wird nicht gespeichert");
+        } else {
+            addSystemMessage("GhostMax bereit");
+        }
 
         filterSpinner.setSelection(0);
         refreshModels("No Filter");
@@ -188,6 +203,7 @@ public class MainActivity extends AppCompatActivity {
                     })
                     .setNeutralButton("Eigener Proxy", (d, w) -> showProxyDialog())
                     .setNegativeButton("Nur ohne Speichern (kein Proxy)", (d, w) -> activateSecretMode())
+                    .setOnCancelListener(d -> { /* nichts aktivieren */ })
                     .show();
         } else {
             secretMode = false;
@@ -201,6 +217,11 @@ public class MainActivity extends AppCompatActivity {
     private void activateSecretMode() {
         secretMode = true;
         prefs.setSecureMode(true);
+        // FIX #10: bisher blieb die alte Historie unangetastet gespeichert, obwohl der
+        // Nutzer "Verlauf wird nicht gespeichert" zugesagt bekam. Jetzt wirklich loeschen.
+        history.clear();
+        chatAdapter.clear();
+        prefs.wipeHistory();
         invalidateOptionsMenu();
         Toast.makeText(this, "🕵️ Geheim-Modus aktiv – Verlauf wird nicht gespeichert", Toast.LENGTH_LONG).show();
     }
@@ -878,6 +899,7 @@ public class MainActivity extends AppCompatActivity {
 
     // ----- Historie: jetzt MIT Zeitstempel + echtem Auto-Loeschen (vorher nur eine Attrappe) -----
     private void loadHistory() {
+        if (secretMode) return;   // FIX #10: im Geheim-Modus wird gespeicherter Verlauf nie geladen
         try {
             String rawJson = prefs.getHistory();
             if (rawJson != null && !rawJson.isEmpty() && !"[]".equals(rawJson)) {
