@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# Android/IntelliJ
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild
+.cxx/
+
+# Signierte Builds
+*.keystore
+*.jks
+app/release/
+
+# Backup-Dateien
+*.bak
+*.log
+
+# Misc
+.DS_Store
