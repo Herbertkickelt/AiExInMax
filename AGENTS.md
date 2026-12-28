@@ -1,0 +1,61 @@
+# GhostMax – Projekt-Anweisungen für Coding-Agents
+
+Android AI-Chat-Client (Java, Single-Module `:app`, Package `com.ghostmax`). Globale Regeln liegen in `~/.pi/agent/AGENTS.md`; diese Datei hat im Konfliktfall Vorrang.
+
+## Befehle (Termux)
+
+```bash
+sh gradlew testDebugUnitTest --console=plain   # Unit-Tests (JVM, blockierend in CI)
+sh gradlew assembleDebug --console=plain       # Debug-APK
+sh gradlew assembleRelease --console=plain     # Release-APK (unsigned)
+python3 scripts/verify_catalog.py              # Modell-Katalog gegen Live-APIs prüfen
+```
+
+- Kein globales Gradle: immer `sh gradlew` (Wrapper läuft über JDK 21 lokal, JDK 17 in CI – beides ok).
+- SDK-Probleme: `export ANDROID_HOME=$HOME/android-sdk`. RAM: `gradle.properties` setzt `-Xmx2048m`; Daemon-Leichen mit `sh gradlew --stop` killen.
+- Test-Report: `app/build/reports/tests/testDebugUnitTest/`.
+
+## Konventionen
+
+- **Version**: zentral in `version.txt`, Format `<name>|<code>` (aktuell `11|11`). Bei Release BEIDE Werte zusammen hochzählen (FIX #20) – versionCode/Name liest `app/build.gradle` daraus.
+- **Commits**: deutscher Topic-Präfix + ggf. Issue-Nummer, z. B. `#16 Unit-Tests: ...` oder `Unzensiert OHNE Key: ...`. Keine Conventional-Commits-Prefixe erfinden.
+- **Tests**: JUnit 4 + echte `org.json`-Implementierung (`testImplementation 'org.json:json'`), weil Android-Stubs im JVM-Test „Stub!"-Exceptions werfen (#16). Bugfix = erst failing Test, dann Fix. CI läuft Tests **blockierend** vor dem APK-Bau.
+- **Sicherheit**: niemals API-Keys/Token committen. Keys gehören in `EncryptedSharedPreferences` (CryptoHelper). Cleartext/HTTP nur für localhost (`network_security_config.xml`). Kein Cloud-Backup der Prefs.
+- **Kein Jetifier** (#17) – ausschließlich AndroidX-Libs; keine Support-Library einbauen.
+
+## CI (`.github/workflows/android-ci.yml`)
+
+- Trigger: **Push auf alle Branches**, PRs auf main, manuell (`workflow_dispatch`).
+- Schritte: Checkout → JDK 17 → Gradle-Cache → `verify_catalog.py` (**continue-on-error**, nur Warnung) → `testDebugUnitTest` (blockierend) → Test-Report-Artefakt → Debug-APK → Release-APK (unsigned, continue-on-error) → beide APKs als Artefakte (`GhostMax-debug-APK`, `GhostMax-release-APK`, `GhostMax-unit-test-report`).
+- CI-Status via gh: `gh run list`, `gh run view <id> --log-failed`, `gh run download <id>`.
+- **Geparkte Warnungen – NICHT eigenmächtig bumpen** (nur auf ausdrücklichen Wunsch des Nutzers): `actions/checkout@v4`, `setup-java@v4` (v5 verfügbar), `upload-artifact@v4`, `gradle/actions/setup-gradle@v4` (Node 20 deprecated).
+
+## Architektur (Kurzreferenz)
+
+| Baustein | Datei(en) | Aufgabe |
+|---|---|---|
+| Chat-UI | `MainActivity`, `ChatAdapter`, `ChatMessage` | RecyclerView-Chat, Senden/Stop, Langen-Druck-Kopieren |
+| Provider-Engine | `ApiClient` | Provider-Register (`reg(...)`), HTTP-Streaming (SSE), Protokolle: `openai`, `gemini`, `anthropic`, `llamacpp`, `uncensored`, `gradio`; No-Key-Auto-Route (HF-Space → Pollinations) |
+| Modell-Katalog | `ModelCatalog` | 142 Modelle, 39 Provider, Gratis/Unzensiert-Filter; wird von `verify_catalog.py` geparst |
+| Darstellung | `CodeBlockParser`, `MarkdownFormatter` | Code-Boxen (```/~~~, auch ungeschlossen), Markdown, Kopier-Button |
+| Persistenz | `Prefs`, `CryptoHelper` | Einstellungen, Keys verschlüsselt, Geheim-Modus (Verhistorie wischen) |
+| Eigene Provider | `CustomProvider`, `ProviderManagerDialog` | Anlegen/Bearbeiten/Löschen, Serialisierung |
+| Persönlichkeiten | `PersonalityManager` | 10 vordefiniert + eigene (Name, Prompt, Temperatur, Provider) |
+| Einstellungen | `SettingsActivity` | Provider-Liste mit Key-Status, pro Provider ein Dialog |
+
+Invarianten, die Tests absichern: CodeBlockParser/MarkdownFormatter-Rendering, ModelCatalog↔ApiClient-Konsistenz (jeder Katalog-Provider muss im Register sein), URL-Normalisierung aller Protokolle, CustomProvider-/Persönlichkeits-Serialisierung, Auto-Löschen.
+
+## Sub-Agenten
+
+Beim `subagent`-Tool **immer `agentScope: "both"`** übergeben – projekt-lokale Agenten liegen in `.pi/agents/`:
+
+- `ghostmax-tester` – Unit-Tests laufen lassen/erweitern (failing-test-first)
+- `ghostmax-builder` – Gradle-Builds, APK-Artefakte, CI-Analyse
+- `catalog-verifier` – `verify_catalog.py` auswerten, ModelCatalog korrigieren
+- Plus global: scout, planner, worker, reviewer, tester, android-builder, git-ops
+
+Projekt-Workflows: `/build`, `/test`, `/verify-catalog`, `/release-prep` (in `.pi/prompts/`).
+
+## Repo-Hygiene
+
+Bekannter Altbestand (nicht erweitern, nicht ungefragt löschen): `d.sg`, `ghostmax_final.sh`, `ghostmax_final_v2.sh`, `fix_cryptohelper.sh`, `move_apk.sh`, `build.log`, `-`, `app/build.gradle.bak`. Build-Outputs (`app/build/`, APKs, Reports) nie committen.
