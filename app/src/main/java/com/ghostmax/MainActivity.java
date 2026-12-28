@@ -37,6 +37,7 @@ public class MainActivity extends AppCompatActivity {
     private String currentPersonality = "Freundlicher Assistent";
     private List<ChatMessage> history = new ArrayList<>();
     private AtomicBoolean isProcessing = new AtomicBoolean(false);
+    private volatile int currentRequestGen = 0;   // FIX #2: jede Anfrage bekommt eine Generation; veraltete Antworten werden verworfen
     private Thread currentThread;
     private SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private OkHttpClient httpClient = new OkHttpClient();
@@ -300,8 +301,10 @@ public class MainActivity extends AppCompatActivity {
     private void applyModel(ModelCatalog.ModelEntry entry) {
         currentProvider = entry.provider;
         currentCategory = entry.category;
-        prefs.setProviderUrl(entry.provider, entry.apiBase);
-        prefs.setProviderModel(entry.provider, entry.modelId);
+        // FIX #5: User-Overrides (eigene URL/Modell aus den Einstellungen) nicht mehr
+        // durch jeden Spinner-Wechsel / jede Bildschirm-Rotation überschreiben.
+        if (prefs.getProviderUrl(entry.provider).isEmpty()) prefs.setProviderUrl(entry.provider, entry.apiBase);
+        if (prefs.getProviderModel(entry.provider).isEmpty()) prefs.setProviderModel(entry.provider, entry.modelId);
         inputText.setHint("Nachricht an " + entry.name + " ...");
         String key = prefs.getApiKey(entry.provider);
         if (key.isEmpty() && !entry.provider.equals("LocalLLM")) {
@@ -663,19 +666,30 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Erzeugen", (d, w) -> {
                     String prompt = promptInput.getText().toString().trim();
                     if (prompt.isEmpty()) return;
+                    if (isProcessing.get()) { Toast.makeText(this, "Bitte warten – eine Anfrage läuft bereits.", Toast.LENGTH_SHORT).show(); return; }
                     String provider = provSpinner.getSelectedItemPosition() == 0 ? "OpenAI" : "Google";
                     addMessage(prompt, true, null);
                     addSystemMessage("⏳ Bild wird erzeugt...");
+                    isProcessing.set(true);
+                    sendButton.setEnabled(false);
+                    stopButton.setEnabled(true);
+                    stopButton.setAlpha(1.0f);
+                    final int gen = ++currentRequestGen;
                     new Thread(() -> {
                         ApiClient.Result res = ApiClient.generateImage(provider, prefs, prompt);
                         runOnUiThread(() -> {
+                            if (gen != currentRequestGen || !isProcessing.get()) return;  // FIX #2
                             removeLastSystemMessage();
+                            isProcessing.set(false);
+                            sendButton.setEnabled(true);
+                            stopButton.setEnabled(false);
+                            stopButton.setAlpha(0.4f);
                             if (res.isImage && res.imageBytes != null) {
                                 String path = saveImageToDownloads(res.imageBytes);
                                 if (path != null) addMessage("🖼️ Bild gespeichert: " + path, false, null);
                                 else addMessage("❌ Bild konnte nicht gespeichert werden.", false, null);
                             } else {
-                                addMessage(res.text, false, null);
+                                addMessage(res.isError ? "❌ " + res.text : res.text, false, null);
                             }
                         });
                     }).start();
@@ -781,11 +795,12 @@ public class MainActivity extends AppCompatActivity {
         sendButton.setEnabled(false);
         stopButton.setEnabled(true);
         stopButton.setAlpha(1.0f);
+        final int gen = ++currentRequestGen;   // FIX #2
         currentThread = new Thread(() -> {
             try {
                 ApiClient.Result result = ApiClient.callWithFallback(currentProvider, prefs, history, userText, currentCategory);
                 runOnUiThread(() -> {
-                    if (!isProcessing.get()) return;
+                    if (gen != currentRequestGen || !isProcessing.get()) return;  // FIX #2: veraltete Antwort verwerfen
                     removeLastSystemMessage();
                     if (result.isError) {
                         addMessage("❌ Fehler: " + result.text, false, null);
@@ -806,6 +821,7 @@ public class MainActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (gen != currentRequestGen || !isProcessing.get()) return;  // FIX #2
                     removeLastSystemMessage();
                     addMessage("❌ Fehler: " + e.getMessage(), false, null);
                     isProcessing.set(false);
@@ -819,7 +835,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void stopProcessing() {
+        currentRequestGen++;               // FIX #2: laufende Anfrage entwerten
         isProcessing.set(false);
+        ApiClient.cancelActiveCall();     // FIX #11: HTTP-Request wirklich abbrechen (interrupt() wirkt bei OkHttp nicht)
         if (currentThread != null) currentThread.interrupt();
         stopButton.setEnabled(false);
         stopButton.setAlpha(0.4f);
@@ -840,7 +858,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void removeLastSystemMessage() {
         ChatAdapter.DisplayMessage last = chatAdapter.last();
-        if (last != null && last.type == ChatAdapter.TYPE_SYSTEM && last.text.contains("wird geladen")) chatAdapter.removeLast();
+        // FIX #3: "wird erzeugt" (Bild) wurde vorher nicht erkannt und blieb im Chat stehen
+        if (last != null && last.type == ChatAdapter.TYPE_SYSTEM
+                && (last.text.contains("wird geladen") || last.text.contains("wird erzeugt") || last.text.startsWith("⏳"))) chatAdapter.removeLast();
     }
 
     private void scrollToBottom() {
@@ -868,7 +888,10 @@ public class MainActivity extends AppCompatActivity {
                     int type = obj.getInt("type");
                     String text = obj.getString("text");
                     boolean err = obj.optBoolean("isError", false);
-                    history.add(new ChatMessage(type, text, err));
+                    ChatMessage cm = new ChatMessage(type, text, err);
+                    long ts = obj.optLong("timestamp", 0);          // FIX #1: echten Zeitstempel wiederherstellen
+                    if (ts > 0) cm.timestamp = new Date(ts);
+                    history.add(cm);
                     if (type == ChatMessage.TYPE_USER) addMessage(text, true, null);
                     else if (type == ChatMessage.TYPE_ASSISTANT) addMessage(text, false, null);
                 }
@@ -888,7 +911,7 @@ public class MainActivity extends AppCompatActivity {
                 o.put("type", m.type);
                 o.put("text", m.text);
                 o.put("isError", m.isError);
-                o.put("timestamp", System.currentTimeMillis());
+                o.put("timestamp", m.timestamp == null ? System.currentTimeMillis() : m.timestamp.getTime());  // FIX #1
                 arr.put(o);
             }
             prefs.saveHistory(arr.toString());

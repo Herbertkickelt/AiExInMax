@@ -35,6 +35,20 @@ public class ApiClient {
     public static void disableProxy() { currentProxy = null; rebuildClient(); }
     public static String getProxyInfo() { return currentProxy == null ? null : currentProxy.address().toString(); }
 
+    // FIX #11: OkHttp-Blocking-Calls ignorieren Thread.interrupt(). Wir merken uns den
+    // aktuell laufenden Call, damit die UI ihn mit cancel() wirklich abbrechen kann.
+    private static final java.util.concurrent.atomic.AtomicReference<okhttp3.Call> ACTIVE_CALL =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    public static void cancelActiveCall() {
+        okhttp3.Call c = ACTIVE_CALL.getAndSet(null);
+        if (c != null) c.cancel();
+    }
+    private static Response execute(okhttp3.Call call) throws IOException {
+        ACTIVE_CALL.set(call);
+        try { return call.execute(); }
+        finally { ACTIVE_CALL.compareAndSet(call, null); }
+    }
+
     // FIX: Anfragen an localhost/127.0.0.1 gehen NIEMALS durch den Proxy.
     // Sonst scheitert z.B. LocalLLM (llama.cpp auf dem Geraet) sobald der
     // Geheim-Modus mit Tor aktiv ist: "failed to connect to /127.0.0.1:9050".
@@ -90,12 +104,49 @@ public class ApiClient {
         if (builtin != null) {
             if (url.isEmpty()) url = builtin.baseUrl;
             if (model.isEmpty()) model = builtin.model;
-            return new ProviderInfo(name, url, model, builtin.type);
+            return new ProviderInfo(name, normalizeUrl(url, builtin.type), model, builtin.type);
         }
         for (CustomProvider cp : prefs.getCustomProviders()) {
-            if (cp.name.equals(name)) return new ProviderInfo(cp.name, cp.baseUrl, cp.model, "openai");
+            if (cp.name.equals(name)) return new ProviderInfo(cp.name, normalizeUrl(cp.baseUrl, "openai"), cp.model, "openai");
         }
         return null;
+    }
+
+    // FIX #6: Der Modell-Katalog (und Custom-Provider) liefern Basis-URLs ohne Endpoint
+    // (z.B. "https://api.mistral.ai/v1"). Ohne Normalisierung haette der Aufruf nie
+    // funktionieren koennen. Haengt den passenden Endpoint an, falls er fehlt.
+    static String normalizeUrl(String url, String type) {
+        if (url == null) return null;
+        String u = url.trim();
+        if (u.isEmpty()) return u;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        if ("gemini".equals(type)) {
+            // Basis -> :generateContent (Modell wird vom Aufrufer in die URL eingesetzt)
+            if (!u.contains(":generateContent") && !u.contains(":predict")) u = u + "/models/{model}:generateContent";
+            return u;
+        }
+        if ("anthropic".equals(type)) {
+            if (!u.endsWith("/messages")) u = u + "/messages";
+            return u;
+        }
+        if ("local".equals(type)) {
+            if (!u.endsWith("/completion") && !u.endsWith("/chat/completions")) u = u + "/completion";
+            return u;
+        }
+        // openai-kompatibel
+        if (!u.endsWith("/chat/completions")) u = u + "/chat/completions";
+        return u;
+    }
+
+    // Gibt alle Provider zurueck, die fuer einen Fallback ueberhaupt in Frage kommen:
+    // nur solche mit API-Key (plus LocalLLM).
+    public static List<String> getFallbackCandidates(Prefs prefs, String exclude) {
+        List<String> list = new ArrayList<>();
+        for (String p : ALL_PROVIDERS) {
+            if (p.equals(exclude)) continue;
+            if ("LocalLLM".equals(p) || !prefs.getApiKey(p).isEmpty()) list.add(p);
+        }
+        return list;
     }
 
     public static Result callWithFallback(String prefProvider, Prefs prefs, List<ChatMessage> history, String userText, String category) {
@@ -110,14 +161,23 @@ public class ApiClient {
         Result r = callSingle(prefProvider, prefs, history, userText, sysPrompt);
         r.latency = System.currentTimeMillis()-start;
         if (!r.isError || !prefs.getFallbackEnabled()) return r;
-        for (String cand : ALL_PROVIDERS) {
-            if (cand.equals(prefProvider)) continue;
+        // FIX #4: frueher wurden ALLE 12 Provider durchprobiert - auch ohne API-Key und
+        // LocalLLM mit 30s-Connect-Timeout. Jetzt: nur Provider mit Key, LocalLLM nur wenn erreichbar.
+        for (String cand : getFallbackCandidates(prefs, prefProvider)) {
+            if ("LocalLLM".equals(cand) && !isPortOpen("127.0.0.1", 8080, 400)) continue;
             long fbs = System.currentTimeMillis();
             Result alt = callSingle(cand, prefs, history, userText, sysPrompt);
             alt.latency = System.currentTimeMillis()-fbs;
             if (!alt.isError) return alt;
         }
         return r;
+    }
+
+    private static boolean isPortOpen(String host, int port, int timeoutMs) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     private static Result callSingle(String provider, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) {
@@ -136,18 +196,12 @@ public class ApiClient {
             } else {
                 text = callOpenAICompatible(info.baseUrl, key, info.model, prefs, history, userText, sysPrompt);
             }
-            boolean err = text.startsWith("Fehler")||text.startsWith("Parsing-Fehler")||text.startsWith("Kein ");
+            boolean err = text.startsWith("Fehler")||text.startsWith("Parsing-Fehler")||text.startsWith("Kein ")
+                    || text.startsWith("Verbindungsfehler")||text.startsWith("Proxy nicht")||text.startsWith("Lokaler Fehler")
+                    || text.startsWith("Anthropic Fehler")|| text.startsWith("Unbekannter Fehler");
             return new Result(text, provider, err);
         } catch (Exception e) {
-            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
-            // FIX: klare Meldung, wenn der eingestellte Proxy (z.B. Tor/Orbot) nicht erreichbar ist
-            if (currentProxy != null && (e instanceof java.net.ConnectException
-                    || e instanceof java.net.SocketTimeoutException
-                    || msg.contains("ECONNREFUSED") || msg.contains("failed to connect"))) {
-                return new Result("Proxy nicht erreichbar: " + currentProxy.address()
-                        + "\nLäuft Tor/Orbot? Menü → Geheim-Modus: Proxy deaktivieren oder Orbot starten.", provider, true);
-            }
-            return new Result("Fehler: " + msg, provider, true);
+            return new Result("Fehler: "+e.getMessage(), provider, true);
         }
     }
 
@@ -163,7 +217,7 @@ public class ApiClient {
             Request req = new Request.Builder().url(url)
                     .post(RequestBody.create(MediaType.parse("application/json"), payload.toString()))
                     .build();
-            try (Response r = clientFor(url).newCall(req).execute()) {
+            try (Response r = execute(clientFor(url).newCall(req))) {
                 if (!r.isSuccessful()) return "Fehler " + r.code() + ": " + r.body().string();
                 JSONObject obj = new JSONObject(r.body().string());
                 return obj.optString("content", "Keine Antwort");
@@ -175,6 +229,7 @@ public class ApiClient {
 
     private static String callGemini(String url, String key, String model, Prefs prefs, List<ChatMessage> history, String userText, String sysPrompt) throws IOException {
         try {
+            if (url.contains("{model}")) url = url.replace("{model}", model.isEmpty() ? "gemini-2.5-flash" : model);
             JSONArray contents = new JSONArray();
             int ws = Math.max(0, history.size()-prefs.getHistoryWindow());
             for (int i=ws; i<history.size(); i++) {
@@ -196,12 +251,14 @@ public class ApiClient {
             body.put("generationConfig", gen);
             Request req = new Request.Builder().url(url).addHeader("x-goog-api-key",key)
                     .post(RequestBody.create(MediaType.parse("application/json"), body.toString())).build();
-            try (Response r = clientFor(url).newCall(req).execute()) {
+            try (Response r = execute(clientFor(url).newCall(req))) {
                 String json = r.body().string();
                 if (!r.isSuccessful()) return "Fehler "+r.code()+": "+json;
                 return new JSONObject(json).getJSONArray("candidates").getJSONObject(0)
                         .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
             }
+        } catch (IOException e) {
+            return ioError(e);  // FIX #7: Netzwerkfehler sind keine Parsing-Fehler
         } catch (Exception e) {
             return "Parsing-Fehler: "+e.getMessage();
         }
@@ -228,7 +285,7 @@ public class ApiClient {
                     .addHeader("anthropic-version", "2023-06-01")
                     .post(RequestBody.create(MediaType.parse("application/json"), body.toString()))
                     .build();
-            try (Response r = clientFor(url).newCall(req).execute()) {
+            try (Response r = execute(clientFor(url).newCall(req))) {
                 String json = r.body().string();
                 if (!r.isSuccessful()) return "Fehler "+r.code()+": "+json;
                 JSONObject obj = new JSONObject(json);
@@ -236,6 +293,8 @@ public class ApiClient {
                 if (content != null && content.length() > 0) return content.getJSONObject(0).optString("text", "Keine Antwort");
                 return "Keine Antwort vom Modell.";
             }
+        } catch (IOException e) {
+            return ioError(e);  // FIX #7
         } catch (Exception e) {
             return "Anthropic Fehler: " + e.getMessage();
         }
@@ -259,17 +318,31 @@ public class ApiClient {
             if (!key.isEmpty()) builder.addHeader("Authorization","Bearer "+key);
             Request req = builder.post(RequestBody.create(MediaType.parse("application/json"), body.toString())).build();
             for (int attempt=0; attempt<2; attempt++) {
-                try (Response r = clientFor(url).newCall(req).execute()) {
+                try (Response r = execute(clientFor(url).newCall(req))) {
                     String json = r.body().string();
                     if (r.isSuccessful()) return new JSONObject(json).getJSONArray("choices")
                             .getJSONObject(0).getJSONObject("message").getString("content");
                     if (r.code()<500 || attempt==1) return "Fehler "+r.code()+": "+json;
-                } catch (Exception e) { if (attempt==1) return "Parsing-Fehler: "+e.getMessage(); }
+                } catch (IOException e) { if (attempt==1) return ioError(e); }  // FIX #7
+                catch (Exception e) { if (attempt==1) return "Parsing-Fehler: "+e.getMessage(); }
             }
             return "Unbekannter Fehler";
         } catch (Exception e) {
             return "Parsing-Fehler: "+e.getMessage();
         }
+    }
+
+    // FIX #7: Einheitliche, verstaendliche Meldung fuer Netzwerkfehler (frueher als
+    // "Parsing-Fehler" getarnt). Erkennt auch einen nicht erreichbaren Proxy (Tor/Orbot).
+    private static String ioError(IOException e) {
+        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+        if (currentProxy != null && (e instanceof java.net.ConnectException
+                || e instanceof java.net.SocketTimeoutException
+                || msg.contains("ECONNREFUSED") || msg.contains("failed to connect"))) {
+            return "Proxy nicht erreichbar: " + currentProxy.address()
+                    + "\nLäuft Tor/Orbot? Menü → Geheim-Modus: Proxy deaktivieren oder Orbot starten.";
+        }
+        return "Verbindungsfehler: " + msg;
     }
 
     // ---- Bildgenerierung: OpenAI DALL-E 3 UND Google Imagen 3 (Imagen war vorher nur eine Fehlermeldung) ----
