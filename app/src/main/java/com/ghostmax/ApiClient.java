@@ -12,14 +12,20 @@ import java.util.concurrent.TimeUnit;
 
 public class ApiClient {
     // FIX: nicht mehr final, damit Geheim-Modus einen Proxy nachtraeglich einbauen kann
-    private static OkHttpClient CLIENT;
+    private static OkHttpClient CLIENT;          // mit Proxy (falls gesetzt)
+    private static OkHttpClient DIRECT_CLIENT;   // immer ohne Proxy (fuer localhost)
     private static Proxy currentProxy = null;
 
-    private static void rebuildClient() {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+    private static OkHttpClient.Builder baseBuilder() {
+        return new OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS);
+    }
+
+    private static void rebuildClient() {
+        DIRECT_CLIENT = baseBuilder().build();
+        OkHttpClient.Builder builder = baseBuilder();
         if (currentProxy != null) builder.proxy(currentProxy);
         CLIENT = builder.build();
     }
@@ -27,6 +33,23 @@ public class ApiClient {
 
     public static void setProxy(Proxy proxy) { currentProxy = proxy; rebuildClient(); }
     public static void disableProxy() { currentProxy = null; rebuildClient(); }
+    public static String getProxyInfo() { return currentProxy == null ? null : currentProxy.address().toString(); }
+
+    // FIX: Anfragen an localhost/127.0.0.1 gehen NIEMALS durch den Proxy.
+    // Sonst scheitert z.B. LocalLLM (llama.cpp auf dem Geraet) sobald der
+    // Geheim-Modus mit Tor aktiv ist: "failed to connect to /127.0.0.1:9050".
+    private static OkHttpClient clientFor(String url) {
+        if (currentProxy == null) return CLIENT;
+        try {
+            String host = java.net.URI.create(url).getHost();
+            if (host == null) return CLIENT;
+            if (host.equals("127.0.0.1") || host.equals("localhost")
+                    || host.equals("::1") || host.equals("[::1]") || host.equals("0.0.0.0")) {
+                return DIRECT_CLIENT;
+            }
+        } catch (Exception ignored) { }
+        return CLIENT;
+    }
 
     private static final Map<String,ProviderInfo> BUILTIN = new LinkedHashMap<>();
     static {
@@ -116,7 +139,15 @@ public class ApiClient {
             boolean err = text.startsWith("Fehler")||text.startsWith("Parsing-Fehler")||text.startsWith("Kein ");
             return new Result(text, provider, err);
         } catch (Exception e) {
-            return new Result("Fehler: "+e.getMessage(), provider, true);
+            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+            // FIX: klare Meldung, wenn der eingestellte Proxy (z.B. Tor/Orbot) nicht erreichbar ist
+            if (currentProxy != null && (e instanceof java.net.ConnectException
+                    || e instanceof java.net.SocketTimeoutException
+                    || msg.contains("ECONNREFUSED") || msg.contains("failed to connect"))) {
+                return new Result("Proxy nicht erreichbar: " + currentProxy.address()
+                        + "\nLäuft Tor/Orbot? Menü → Geheim-Modus: Proxy deaktivieren oder Orbot starten.", provider, true);
+            }
+            return new Result("Fehler: " + msg, provider, true);
         }
     }
 
@@ -132,7 +163,7 @@ public class ApiClient {
             Request req = new Request.Builder().url(url)
                     .post(RequestBody.create(MediaType.parse("application/json"), payload.toString()))
                     .build();
-            try (Response r = CLIENT.newCall(req).execute()) {
+            try (Response r = clientFor(url).newCall(req).execute()) {
                 if (!r.isSuccessful()) return "Fehler " + r.code() + ": " + r.body().string();
                 JSONObject obj = new JSONObject(r.body().string());
                 return obj.optString("content", "Keine Antwort");
@@ -165,7 +196,7 @@ public class ApiClient {
             body.put("generationConfig", gen);
             Request req = new Request.Builder().url(url).addHeader("x-goog-api-key",key)
                     .post(RequestBody.create(MediaType.parse("application/json"), body.toString())).build();
-            try (Response r = CLIENT.newCall(req).execute()) {
+            try (Response r = clientFor(url).newCall(req).execute()) {
                 String json = r.body().string();
                 if (!r.isSuccessful()) return "Fehler "+r.code()+": "+json;
                 return new JSONObject(json).getJSONArray("candidates").getJSONObject(0)
@@ -197,7 +228,7 @@ public class ApiClient {
                     .addHeader("anthropic-version", "2023-06-01")
                     .post(RequestBody.create(MediaType.parse("application/json"), body.toString()))
                     .build();
-            try (Response r = CLIENT.newCall(req).execute()) {
+            try (Response r = clientFor(url).newCall(req).execute()) {
                 String json = r.body().string();
                 if (!r.isSuccessful()) return "Fehler "+r.code()+": "+json;
                 JSONObject obj = new JSONObject(json);
@@ -228,7 +259,7 @@ public class ApiClient {
             if (!key.isEmpty()) builder.addHeader("Authorization","Bearer "+key);
             Request req = builder.post(RequestBody.create(MediaType.parse("application/json"), body.toString())).build();
             for (int attempt=0; attempt<2; attempt++) {
-                try (Response r = CLIENT.newCall(req).execute()) {
+                try (Response r = clientFor(url).newCall(req).execute()) {
                     String json = r.body().string();
                     if (r.isSuccessful()) return new JSONObject(json).getJSONArray("choices")
                             .getJSONObject(0).getJSONObject("message").getString("content");

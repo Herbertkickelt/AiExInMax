@@ -19,6 +19,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.Socket;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -183,7 +184,6 @@ public class MainActivity extends AppCompatActivity {
                     .setMessage("Im Geheim-Modus wird der Chatverlauf nicht gespeichert. Proxy aktivieren?")
                     .setPositiveButton("Tor (SOCKS5 127.0.0.1:9050)", (d, w) -> {
                         setProxy(Proxy.Type.SOCKS, "127.0.0.1", 9050);
-                        activateSecretMode();
                     })
                     .setNeutralButton("Eigener Proxy", (d, w) -> showProxyDialog())
                     .setNegativeButton("Nur ohne Speichern (kein Proxy)", (d, w) -> activateSecretMode())
@@ -240,14 +240,42 @@ public class MainActivity extends AppCompatActivity {
                     }
                     Proxy.Type type = typeSpinner.getSelectedItemPosition() == 0 ? Proxy.Type.HTTP : Proxy.Type.SOCKS;
                     setProxy(type, host, port);
-                    activateSecretMode();
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
     }
 
+    // FIX: erst pruefen, ob der Proxy ueberhaupt erreichbar ist (laeuft Tor/Orbot?),
+    // bevor er aktiviert wird. Sonst stirbt jede Anfrage nach 30s Timeout mit
+    // "failed to connect to /127.0.0.1:9050 ... ECONNREFUSED".
     private void setProxy(Proxy.Type type, String host, int port) {
-        ApiClient.setProxy(new Proxy(type, new InetSocketAddress(host, port)));
+        Toast.makeText(this, "Prüfe " + host + ":" + port + " …", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = false;
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress(host, port), 2500);
+                ok = true;
+            } catch (Exception ignored) { }
+            final boolean reachable = ok;
+            runOnUiThread(() -> {
+                if (reachable) {
+                    ApiClient.setProxy(new Proxy(type, new InetSocketAddress(host, port)));
+                    activateSecretMode();
+                    Toast.makeText(this, "Proxy aktiv: " + host + ":" + port, Toast.LENGTH_LONG).show();
+                } else {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Proxy nicht erreichbar")
+                            .setMessage(host + ":" + port + " antwortet nicht.\n\nLäuft Tor/Orbot auf dem Gerät?\n\nHinweis: Anfragen an lokale Server (127.0.0.1) gehen ab jetzt immer direkt – auch mit Proxy.")
+                            .setPositiveButton("Trotzdem verwenden", (d, w) -> {
+                                ApiClient.setProxy(new Proxy(type, new InetSocketAddress(host, port)));
+                                activateSecretMode();
+                            })
+                            .setNeutralButton("Ohne Proxy fortfahren", (d, w) -> activateSecretMode())
+                            .setNegativeButton("Abbrechen", null)
+                            .show();
+                }
+            });
+        }).start();
     }
 
     private void refreshModels(String filterType) {
