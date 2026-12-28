@@ -105,12 +105,21 @@ public class MainActivity extends AppCompatActivity {
 
         if (!prefs.getCopyButton()) copyButton.setVisibility(View.GONE);
 
-        String[] filterOptions = {"No Filter", "Filtered"};
-        ArrayAdapter<String> filterAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, filterOptions);
+        // FIX: beschriftete Dropdown-Eintraege - vorher nur "No Filter"/"Filtered" ohne Erklaerung
+        String[] filterLabels = {
+                "🟢 No Filter – unzensiert / offen",
+                "🔵 Filtered – mit Safety-Filter"
+        };
+        ArrayAdapter<String> filterAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, filterLabels);
         filterSpinner.setAdapter(filterAdapter);
+        filterSpinner.setSelection(0);
         filterSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) { refreshModels(filterOptions[pos]); }
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) { refreshModels(FILTER_OPTIONS[pos]); }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        filterSpinner.setOnLongClickListener(v -> {
+            Toast.makeText(this, "No Filter: Open-Weight-Modelle ohne bzw. mit schwacher Zensur (Dolphin, Cydonia, MythoMax …).\nFiltered: Hersteller-Modelle mit Safety-Filter (OpenAI, Anthropic, Google).", Toast.LENGTH_LONG).show();
+            return true;
         });
 
         modelSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -147,9 +156,20 @@ public class MainActivity extends AppCompatActivity {
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
 
+        // FIX #15: Enter sendet weiterhin, aber mehrzeilige Eingabe ist jetzt moeglich.
+        // Shift+Enter (Hardware-Tastatur) oder Strg+Enter fuegt einen Zeilenumbruch ein.
         inputText.setOnKeyListener((v, keyCode, event) -> {
-            if (keyCode == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) { sendMessage(); return true; }
+            if (keyCode == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) {
+                boolean shift = event.isShiftPressed() || event.isCtrlPressed() || event.isAltPressed();
+                if (!shift && event.getRepeatCount() == 0) { sendMessage(); return true; }
+            }
             return false;
+        });
+        inputText.setHint("Nachricht …  (Shift+Enter = neue Zeile)");
+        // Long-Press auf Senden = Zeilenumbruch einfuegen (fuer Software-Tastaturen ohne Shift)
+        sendButton.setOnLongClickListener(v -> {
+            inputText.getText().append("\n");
+            return true;
         });
         sendButton.setOnClickListener(v -> sendMessage());
         stopButton.setOnClickListener(v -> stopProcessing());
@@ -182,7 +202,7 @@ public class MainActivity extends AppCompatActivity {
     public boolean onOptionsItemSelected(MenuItem item) {
         int id = item.getItemId();
         if (id == R.id.action_settings) { showSettingsDialog(); return true; }
-        if (id == R.id.action_add_provider) { ProviderManagerDialog.show(this, prefs, () -> refreshModels(filterSpinner.getSelectedItem().toString())); return true; }
+        if (id == R.id.action_add_provider) { ProviderManagerDialog.show(this, prefs, () -> refreshModels(currentFilter())); return true; }
         if (id == R.id.action_catalog) { showModelCatalog(); return true; }
         if (id == R.id.action_add_personality) { showAddPersonalityDialog(); return true; }
         if (id == R.id.action_image) { showImageDialog(); return true; }
@@ -300,6 +320,13 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    // Filter-Typ bleibt stabil, auch wenn die Anzeige-Labels im Dropdown laenger sind
+    private static final String[] FILTER_OPTIONS = {"No Filter", "Filtered"};
+    private String currentFilter() {
+        int pos = filterSpinner.getSelectedItemPosition();
+        return (pos >= 0 && pos < FILTER_OPTIONS.length) ? FILTER_OPTIONS[pos] : "No Filter";
+    }
+
     private void refreshModels(String filterType) {
         currentModels = new ArrayList<>(ModelCatalog.getByFilterType(filterType));
         for (CustomProvider cp : prefs.getCustomProviders()) {
@@ -307,9 +334,20 @@ public class MainActivity extends AppCompatActivity {
         }
         List<String> modelNames = new ArrayList<>();
         for (ModelCatalog.ModelEntry e : currentModels) {
-            String label = e.name + " (" + e.provider + ")";
-            if (e.free) label += " 🆓";
-            modelNames.add(label);
+            // FIX: Kategorie-Icon + Kontext/Preis-Hinweis im Dropdown, damit man weiss was man waehlt
+            String icon;
+            switch (e.category) {
+                case "Uncensored": icon = "🔞"; break;
+                case "Coding":     icon = "💻"; break;
+                case "Reasoning":  icon = "🧮"; break;
+                case "Image":      icon = "🖼️"; break;
+                case "Custom":     icon = "⚙️"; break;
+                default:            icon = "🤖"; break;
+            }
+            StringBuilder label = new StringBuilder(icon).append(' ').append(e.name);
+            label.append("  [").append(e.provider).append(']');
+            if (e.free) label.append(" 🆓");
+            modelNames.add(label.toString());
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, modelNames);
         modelSpinner.setAdapter(adapter);
@@ -399,33 +437,33 @@ public class MainActivity extends AppCompatActivity {
         }
 
         TextView tempLabel = new TextView(this);
-        tempLabel.setText("🌡️ Temperatur: " + prefs.getTemperature());
+        tempLabel.setText("🌡️ Temperatur: Kreativität (0 = präzise, 2 = sehr fantasievoll): " + prefs.getTemperature());
         lay.addView(tempLabel);
         SeekBar tempBar = new SeekBar(this);
         tempBar.setMax(200);
         tempBar.setProgress((int) (prefs.getTemperature() * 100));
         tempBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { tempLabel.setText("🌡️ Temperatur: " + String.format("%.2f", pr / 100.0)); }
+            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { tempLabel.setText("🌡️ Temperatur: Kreativität (0 = präzise, 2 = sehr fantasievoll): " + String.format("%.2f", pr / 100.0)); }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
         lay.addView(tempBar);
 
         TextView tokLabel = new TextView(this);
-        tokLabel.setText("📝 Tokens: " + prefs.getMaxTokens());
+        tokLabel.setText("📝 Max. Tokens: maximale Länge der Antwort: " + prefs.getMaxTokens());
         lay.addView(tokLabel);
         SeekBar tokBar = new SeekBar(this);
         tokBar.setMax(4000);
         tokBar.setProgress(prefs.getMaxTokens());
         tokBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { tokLabel.setText("📝 Tokens: " + pr); }
+            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { tokLabel.setText("📝 Max. Tokens: maximale Länge der Antwort: " + pr); }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
         lay.addView(tokBar);
 
         TextView promptLabel = new TextView(this);
-        promptLabel.setText("📝 System-Prompt:");
+        promptLabel.setText("📝 System-Prompt: Grundanweisung, die das Modell zu Beginn jeder Antwort bekommt:");
         lay.addView(promptLabel);
         EditText promptInput = new EditText(this);
         promptInput.setText(prefs.getSystemPrompt());
@@ -433,84 +471,84 @@ public class MainActivity extends AppCompatActivity {
         lay.addView(promptInput);
 
         TextView histLabel = new TextView(this);
-        histLabel.setText("📜 Historie (Anzahl Nachrichten): " + prefs.getHistoryWindow());
+        histLabel.setText("📜 Historie: wie viele letzte Nachrichten dem Modell mitgegeben werden (Kontext): " + prefs.getHistoryWindow());
         lay.addView(histLabel);
         SeekBar histBar = new SeekBar(this);
         histBar.setMax(30);
         histBar.setProgress(prefs.getHistoryWindow());
         histBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { histLabel.setText("📜 Historie (Anzahl Nachrichten): " + pr); }
+            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { histLabel.setText("📜 Historie: wie viele letzte Nachrichten dem Modell mitgegeben werden (Kontext): " + pr); }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
         lay.addView(histBar);
 
         CheckBox fallbackCheck = new CheckBox(this);
-        fallbackCheck.setText("🔄 Fallback aktivieren");
+        fallbackCheck.setText("🔄 Fallback: bei Fehler automatisch anderen Provider mit API-Key versuchen");
         fallbackCheck.setChecked(prefs.getFallbackEnabled());
         lay.addView(fallbackCheck);
 
         CheckBox darkCheck = new CheckBox(this);
-        darkCheck.setText("🌙 Dark Mode");
+        darkCheck.setText("🌙 Dark Mode: dunkles Farbschema");
         darkCheck.setChecked(prefs.getDarkMode());
         lay.addView(darkCheck);
 
         CheckBox showProvCheck = new CheckBox(this);
-        showProvCheck.setText("🏷️ Provider anzeigen");
+        showProvCheck.setText("🏷️ Provider anzeigen: zeigt unter jeder Antwort, welches Modell geantwortet hat");
         showProvCheck.setChecked(prefs.getShowProvider());
         lay.addView(showProvCheck);
 
         CheckBox autoScrollCheck = new CheckBox(this);
-        autoScrollCheck.setText("📜 Auto-Scroll");
+        autoScrollCheck.setText("📜 Auto-Scroll: bei neuer Antwort automatisch nach unten scrollen");
         autoScrollCheck.setChecked(prefs.getAutoScroll());
         lay.addView(autoScrollCheck);
 
         CheckBox animCheck = new CheckBox(this);
-        animCheck.setText("🎬 Animationen");
+        animCheck.setText("🎬 Animationen: Einblend-Effekte für neue Nachrichten");
         animCheck.setChecked(prefs.getAnimations());
         lay.addView(animCheck);
 
         CheckBox timeCheck = new CheckBox(this);
-        timeCheck.setText("🕒 Timestamps");
+        timeCheck.setText("🕒 Timestamps: Uhrzeit bei jeder Nachricht anzeigen");
         timeCheck.setChecked(prefs.getShowTimestamps());
         lay.addView(timeCheck);
 
         CheckBox latCheck = new CheckBox(this);
-        latCheck.setText("⚡ Latenz anzeigen");
+        latCheck.setText("⚡ Latenz anzeigen: Antwortzeit in ms unter der Antwort");
         latCheck.setChecked(prefs.getShowLatency());
         lay.addView(latCheck);
 
         CheckBox notiCheck = new CheckBox(this);
-        notiCheck.setText("🔔 Benachrichtigungen");
+        notiCheck.setText("🔔 Benachrichtigungen: kurzer Hinweis, wenn eine Antwort fertig ist");
         notiCheck.setChecked(prefs.getNotifications());
         lay.addView(notiCheck);
 
         CheckBox copyCheck = new CheckBox(this);
-        copyCheck.setText("📋 Copy-Button");
+        copyCheck.setText("📋 Copy-Button: Button zum Kopieren der letzten KI-Antwort");
         copyCheck.setChecked(prefs.getCopyButton());
         lay.addView(copyCheck);
 
         TextView sizeLabel = new TextView(this);
-        sizeLabel.setText("🔤 Schriftgröße: " + prefs.getFontSize());
+        sizeLabel.setText("🔤 Schriftgröße im Chat: " + prefs.getFontSize());
         lay.addView(sizeLabel);
         SeekBar sizeBar = new SeekBar(this);
         sizeBar.setMax(30);
         sizeBar.setProgress(prefs.getFontSize() - 10);
         sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { sizeLabel.setText("🔤 Schriftgröße: " + (pr + 10)); }
+            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { sizeLabel.setText("🔤 Schriftgröße im Chat: " + (pr + 10)); }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
         lay.addView(sizeBar);
 
         TextView delLabel = new TextView(this);
-        delLabel.setText("🗑️ Auto-Löschen (Tage, 0 = deaktiviert): " + prefs.getAutoDeleteDays());
+        delLabel.setText("🗑️ Auto-Löschen: Chatverlauf nach X Tagen automatisch entfernen (0 = deaktiviert): " + prefs.getAutoDeleteDays());
         lay.addView(delLabel);
         SeekBar delBar = new SeekBar(this);
         delBar.setMax(30);
         delBar.setProgress(prefs.getAutoDeleteDays());
         delBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { delLabel.setText("🗑️ Auto-Löschen (Tage, 0 = deaktiviert): " + pr); }
+            public void onProgressChanged(SeekBar s, int pr, boolean fromUser) { delLabel.setText("🗑️ Auto-Löschen: Chatverlauf nach X Tagen automatisch entfernen (0 = deaktiviert): " + pr); }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
@@ -557,7 +595,7 @@ public class MainActivity extends AppCompatActivity {
                     if (darkCheck.isChecked()) AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
                     else AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
 
-                    refreshModels(filterSpinner.getSelectedItem().toString());
+                    refreshModels(currentFilter());
                     Toast.makeText(this, "✅ Einstellungen gespeichert", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Abbrechen", null)
@@ -565,10 +603,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showModelCatalog() {
-        final String[] mainCategories = {"No Filter", "Filtered"};
+        final String[] mainCategories = FILTER_OPTIONS;
+        String[] mainLabels = {
+                "🟢 No Filter – unzensiert / offen (" + ModelCatalog.getByFilterType("No Filter").size() + " Modelle)",
+                "🔵 Filtered – mit Safety-Filter (" + ModelCatalog.getByFilterType("Filtered").size() + " Modelle)"
+        };
         new AlertDialog.Builder(this)
                 .setTitle("📚 KI-Katalog")
-                .setItems(mainCategories, (d, which) -> {
+                .setItems(mainLabels, (d, which) -> {
                     String filterType = mainCategories[which];
                     final List<ModelCatalog.ModelEntry> entries = ModelCatalog.getByFilterType(filterType);
                     if (entries.isEmpty()) {
@@ -580,9 +622,11 @@ public class MainActivity extends AppCompatActivity {
                     for (String cat : ModelCatalog.getAllCategories(filterType)) {
                         for (ModelCatalog.ModelEntry e : entries) {
                             if (e.category.equals(cat)) {
-                                String label = cat + " | " + e.name + " (" + e.provider + ")";
+                                String icon = "Uncensored".equals(cat) ? "🔞" : "Coding".equals(cat) ? "💻" : "Reasoning".equals(cat) ? "🧮" : "Image".equals(cat) ? "🖼️" : "🤖";
+                                String label = icon + " " + cat + " | " + e.name + " [" + e.provider + "]";
                                 if (e.free) label += " 🆓";
                                 if (e.needsKey) label += " 🔑";
+                                if (e.description != null && !e.description.isEmpty()) label += "\n     ↳ " + e.description;
                                 itemLabels.add(label);
                                 orderedEntries.add(e);
                             }

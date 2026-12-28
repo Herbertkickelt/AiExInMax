@@ -34,25 +34,62 @@
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp">
 
-                <Spinner
-                    android:id="@+id/filterSpinner"
+                <!-- FIX: beschriftete Dropdowns - vorher waren die Spinner ohne Erklaerung -->
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:minWidth="110dp"/>
+                    android:orientation="vertical"
+                    android:layout_marginEnd="8dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🗂️ Filter"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:textColor="#B0BEC5"/>
+                    <Spinner
+                        android:id="@+id/filterSpinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="110dp"/>
+                </LinearLayout>
 
-                <Spinner
-                    android:id="@+id/modelSpinner"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:minWidth="170dp"/>
+                    android:orientation="vertical"
+                    android:layout_marginEnd="8dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🤖 Modell"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:textColor="#B0BEC5"/>
+                    <Spinner
+                        android:id="@+id/modelSpinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="170dp"/>
+                </LinearLayout>
 
-                <Spinner
-                    android:id="@+id/personalitySpinner"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:minWidth="140dp"/>
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🎭 Persönlichkeit"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:textColor="#B0BEC5"/>
+                    <Spinner
+                        android:id="@+id/personalitySpinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="140dp"/>
+                </LinearLayout>
             </LinearLayout>
         </HorizontalScrollView>
     </com.google.android.material.appbar.AppBarLayout>

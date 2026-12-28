@@ -1,20 +1,42 @@
 # GhostMax – Maximum All-in-One AI Chat App
 
-**Vollbild, scrollbare Buttons, alle Provider, eigener Persönlichkeits-Manager, lokale Inferenz**
+**Android AI-Chat-Client mit 12 Providern, verifiziertem Modell-Katalog, unzensierten Modellen, Persönlichkeits-Manager, lokaler Inferenz und Tor-Support.**
+
+[![Android CI](https://github.com/Herbertkickelt/AiExInMax/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Herbertkickelt/AiExInMax/actions/workflows/android-ci.yml)
 
 ## Features
-- 🧠 **8 eingebaute Provider** (OpenRouter, Groq, Gemini, OpenAI, Anthropic, DeepSeek, Google, LocalLLM)
-- 📚 **Modellkatalog** mit No‑Filter und Filtered‑Modellen, kategorisiert (Chat, Coding, Creative, Science, …)
-- ✨ **Eigene Persönlichkeiten** speichern und abrufen (Name, Prompt, Temperatur, Provider)
-- 🖥️ **Lokaler Server** per Button starten/stoppen (benötigt `llama.cpp` in Termux)
-- ⚙️ **Volle Einstellungen** (API‑Keys, URLs, Modelle, Temperatur, Tokens, Dark Mode, Auto‑Scroll, …)
-- 📱 **Optimiert für Samsung A13** (1080×2408, 20:9)
-
-## Voraussetzungen
-- Termux mit Android SDK (`pkg install gradle android-sdk`)
-- Für lokale Inferenz: `llama.cpp` und ein Modell (siehe `llama_control.sh`)
+- 🤖 **12 eingebaute Provider**: OpenRouter, Groq, Cerebras, Mistral, Cohere, Perplexity, DeepSeek, Gemini/Google, OpenAI, Anthropic, LocalLLM
+- 🔞 **Unzensierte Modelle** (Dolphin Venice, Cydonia, UnslopNemo, Skyfall, MythoMax, Lunaris) – eigene Kategorie im Dropdown
+- 🆓 **11 kostenlose Modelle**, live gegen die OpenRouter-API verifiziert (`scripts/verify_catalog.py` läuft in der CI)
+- 🗂️ **Dropdown-Filter** „No Filter / Filtered" mit Erklärung, Kategorie-Icons (🔞 💻 🧮 🖼️ 🤖) und 🆓-Markierung
+- 🧠 **Eigene Persönlichkeiten** speichern (Name, Prompt, Temperatur, Provider) – 10 vordefiniert
+- 🕵️ **Geheim-Modus**: Verlauf wird nie gespeichert und beim Aktivieren gelöscht; optional Tor (Orbot) oder eigener Proxy; localhost geht immer direkt
+- 🖥️ **Lokaler Server** per Button starten/stoppen (llama.cpp in Termux)
+- 🔒 API-Keys in `EncryptedSharedPreferences` (Android Keystore), kein Cloud-Backup, HTTPS erzwungen außer für localhost
+- ⚙️ **Einstellungen** mit beschrifteten Optionen: Temperatur, Tokens, Historie, Fallback, Dark Mode, Schriftgröße, Auto-Löschen …
+- ⏹️ **Stop-Button** bricht laufende HTTP-Anfragen wirklich ab
 
 ## Installation
+Die CI baut bei jedem Push eine Debug- und Release-APK:
+**[Actions → neuester Run → Artifacts](https://github.com/Herbertkickelt/AiExInMax/actions)** → `GhostMax-debug-APK` herunterladen und auf dem Gerät installieren („Unbekannte Quellen" erlauben).
+
+## Lokal bauen (Termux)
 ```bash
-chmod +x install.sh
-./install.sh
+pkg install openjdk-17 android-sdk gradle
+sdkmanager "platforms;android-34" "build-tools;34.0.0"
+sh gradlew assembleDebug
+```
+
+## Versionierung
+`version.txt` im Format `<versionName>|<versionCode>` (z. B. `8|8`) – `app/build.gradle` liest beide daraus.
+
+## Struktur
+```
+app/src/main/java/com/ghostmax/
+  ApiClient.java         Provider-Logik, Fallback, Proxy, Cancel
+  MainActivity.java      UI, Chat, Geheim-Modus, Einstellungen
+  ModelCatalog.java      Verifizierter Modell-Katalog
+  PersonalityManager.java / Prefs.java / CryptoHelper.java / ChatAdapter.java
+scripts/verify_catalog.py   Modell-Check gegen Live-API (CI)
+.github/workflows/android-ci.yml   Build bei jedem Push
+```
